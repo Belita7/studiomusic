@@ -856,6 +856,17 @@ function renderMusic() {
                         ${
                             song.status === "completed"
                                 ? action(
+                                    "download-song",
+                                    song.id,
+                                    "download",
+                                    "Descarregar música"
+                                )
+                                : ""
+                        }
+
+                        ${
+                            song.status === "completed"
+                                ? action(
                                     "toggle-public",
                                     song.id,
                                     yes(song.is_public)
@@ -1353,6 +1364,32 @@ async function playSong(song) {
     }
 }
 
+async function downloadSong(song) {
+    if (!song || song.status !== "completed") {
+        toast("Esta música ainda não está disponível para download.", true);
+        return;
+    }
+
+    try {
+        const blob = await request(
+            `/api/admin/music/${Number(song.id)}/download`,
+            { responseType: "blob" }
+        );
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `studiomusic-${Number(song.id)}.mp3`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        toast(`Download iniciado: ${song.title || "Música"}`);
+    } catch (error) {
+        console.error("Erro ao descarregar música:", error);
+        toast(error.message || "Não foi possível descarregar a música.", true);
+    }
+}
+
 
 /* =========================================================
    COMPROVATIVOS DE PAGAMENTO
@@ -1419,6 +1456,10 @@ async function handleAction(name, id) {
 
     if (name === "play") {
         return playSong(song);
+    }
+
+    if (name === "download-song") {
+        return downloadSong(song);
     }
 
     if (name === "proof") {
