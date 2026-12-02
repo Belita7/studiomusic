@@ -41,6 +41,9 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 from functools import lru_cache
 from decimal import Decimal
+from urllib.parse import urlparse
+import ipaddress
+import socket
 
 import os
 import re
@@ -1112,7 +1115,8 @@ def support_admin_update_ticket(ticket_id: int, data: SupportStatusUpdate, admin
 
 def create_audio_token(
     user_id: int,
-    song_id: int
+    song_id: int,
+    is_admin: bool = False
 ):
     # Timestamp Unix em segundos
     now = int(time.time())
@@ -1125,7 +1129,7 @@ def create_audio_token(
 
         "song_id": int(song_id),
 
-        "is_admin": False,
+        "is_admin": bool(is_admin),
 
         "iat": now,
         # Validade de 2 horas
@@ -1390,7 +1394,8 @@ def serialize_song(
                 ),
                 int(
                     result["id"]
-                )
+                ),
+                is_admin=bool(admin)
             )
 
             result["audio_url"] = (
@@ -3593,11 +3598,20 @@ def admin_download_music(
         )
 
     external_url = str(song.get("audio_url") or "").strip()
-    if not external_url.startswith(("https://", "http://")):
-        raise HTTPException(status_code=404, detail="O ficheiro de áudio não está disponível.")
+    parsed_url = urlparse(external_url)
+    if parsed_url.scheme != "https" or not parsed_url.hostname:
+        raise HTTPException(status_code=404, detail="O ficheiro de áudio externo não está disponível.")
 
     try:
-        upstream = requests.get(external_url, stream=True, timeout=(10, 120))
+        resolved = socket.getaddrinfo(parsed_url.hostname, parsed_url.port or 443, type=socket.SOCK_STREAM)
+        for address in resolved:
+            ip = ipaddress.ip_address(address[4][0])
+            if not ip.is_global:
+                raise HTTPException(status_code=400, detail="Endereço externo de áudio não permitido.")
+        upstream = requests.get(external_url, stream=True, timeout=(10, 120), allow_redirects=False)
+        if 300 <= upstream.status_code < 400:
+            upstream.close()
+            raise HTTPException(status_code=502, detail="O fornecedor redireccionou o áudio; tente novamente mais tarde.")
         upstream.raise_for_status()
     except requests.RequestException:
         logger.exception("Falha ao obter áudio externo para download (song_id=%s).", song_id)
