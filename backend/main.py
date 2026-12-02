@@ -31,7 +31,7 @@ from fastapi import (
 )
 
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from huggingface_hub import InferenceClient
 from pydantic import BaseModel, Field
@@ -1124,6 +1124,8 @@ def create_audio_token(
         "user_id": int(user_id),
 
         "song_id": int(song_id),
+
+        "is_admin": False,
 
         "iat": now,
         # Validade de 2 horas
@@ -3189,10 +3191,10 @@ def serve_audio(
                     detail="Token não corresponde à música."
                 )
 
-            if song.get(
-                "user_id"
-            ) != token_user_id:
-
+            if (
+                song.get("user_id") != token_user_id
+                and not bool(audio_payload.get("is_admin", False))
+            ):
                 raise HTTPException(
                     status_code=403,
                     detail="Sem permissão para este áudio."
@@ -3556,6 +3558,64 @@ def admin_get_music(
     return serialize_song(
         song,
         user=admin
+    )
+
+
+# ============================================================
+# ADMIN — DESCARREGAR QUALQUER MÚSICA
+# ============================================================
+
+@app.get("/api/admin/music/{song_id}/download")
+def admin_download_music(
+    song_id: int,
+    admin=Depends(require_admin)
+):
+    song = get_song(song_id)
+    if not song:
+        raise HTTPException(status_code=404, detail="Música não encontrada.")
+
+    if song.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="A música ainda não está concluída.")
+
+    audio_file = song.get("audio_file")
+    if audio_file:
+        filename = Path(str(audio_file)).name
+        file_path = MUSIC_DIR / filename
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Ficheiro de áudio não encontrado no servidor.")
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".mp3", ".wav", ".m4a", ".ogg", ".flac"}:
+            suffix = ".mp3"
+        return FileResponse(
+            path=file_path,
+            media_type="application/octet-stream",
+            filename=f"studiomusic-{song_id}{suffix}"
+        )
+
+    external_url = str(song.get("audio_url") or "").strip()
+    if not external_url.startswith(("https://", "http://")):
+        raise HTTPException(status_code=404, detail="O ficheiro de áudio não está disponível.")
+
+    try:
+        upstream = requests.get(external_url, stream=True, timeout=(10, 120))
+        upstream.raise_for_status()
+    except requests.RequestException:
+        logger.exception("Falha ao obter áudio externo para download (song_id=%s).", song_id)
+        raise HTTPException(status_code=502, detail="Não foi possível obter o áudio do fornecedor.")
+
+    content_type = upstream.headers.get("Content-Type", "audio/mpeg").split(";")[0]
+    def stream_upstream():
+        try:
+            for chunk in upstream.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(
+        stream_upstream(),
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="studiomusic-{song_id}.mp3"'}
     )
 
 
