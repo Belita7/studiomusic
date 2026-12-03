@@ -1940,8 +1940,8 @@ async def update_my_profile_photo(
         raise HTTPException(status_code=415, detail="O formato SVG não é aceite para fotografias de perfil.")
     if not content_type.startswith("image/") and filename_extension not in supported_extensions:
         raise HTTPException(status_code=415, detail="O ficheiro enviado não é reconhecido como imagem.")
-    if content_type not in supported_mime_types and filename_extension not in supported_extensions:
-        raise HTTPException(status_code=415, detail="Formato de imagem não suportado pelo serviço de imagens.")
+    # Aceitar qualquer MIME image/* reconhecido pelo navegador; o Cloudinary
+    # valida o conteúdo real e só armazena formatos de imagem suportados.
 
     extension = filename_extension if filename_extension in supported_extensions else ".img"
     max_size = 4 * 1024 * 1024
