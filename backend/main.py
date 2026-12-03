@@ -2102,7 +2102,8 @@ async def upload_source_audio(
     """Envia o áudio de referência recebido ao backend e à API Mureka."""
     if not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
-    if not get_user_paid_subscription(user["id"]) and not is_mureka_test_user(user):
+    admin_access = bool(user.get("is_admin"))
+    if not admin_access and not get_user_paid_subscription(user["id"]) and not is_mureka_test_user(user):
         raise HTTPException(status_code=403, detail="O envio de áudio requer uma subscrição paga ou acesso de teste autorizado.")
     if purpose not in {"reference", "instrumental"}:
         raise HTTPException(status_code=400, detail="Finalidade de áudio inválida.")
@@ -2156,7 +2157,7 @@ async def clone_voice_sample(
     """Cria um Vocal ID Mureka apenas para uma voz que o utilizador tem direito a usar."""
     if not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
-    if not get_user_paid_subscription(user["id"]):
+    if not bool(user.get("is_admin")) and not get_user_paid_subscription(user["id"]):
         raise HTTPException(status_code=403, detail="A clonagem vocal requer uma subscrição paga activa.")
     if not authorized:
         raise HTTPException(status_code=400, detail="Confirma que tens autorização para utilizar esta voz.")
@@ -2201,11 +2202,13 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     if not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
 
-    # O modo de teste só autoriza emails da allowlist e impõe um limite persistente.
+    # O administrador autenticado tem acesso ilimitado sem consumir créditos.
+    # O bypass vem do registo do utilizador validado pelo backend, nunca do frontend.
+    admin_access = bool(user.get("is_admin"))
     test_access = is_mureka_test_user(user)
-    if not get_user_paid_subscription(user["id"]) and not test_access:
+    if not admin_access and not get_user_paid_subscription(user["id"]) and not test_access:
         raise HTTPException(status_code=403, detail="A geração completa de músicas requer uma subscrição paga activa.")
-    if test_access:
+    if test_access and not admin_access:
         user_songs = get_songs() or []
         test_count = sum(1 for item in user_songs if isinstance(item, dict) and item.get("user_id") is not None and int(item.get("user_id")) == int(user["id"]))
         if test_count >= MUREKA_TEST_MAX_GENERATIONS:
@@ -2268,8 +2271,8 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
             payload["duration"] = max(120, min(300, int(data.duration)))
 
     title = (data.title or "Nova música StudioMusic.AI").strip()[:100]
-    credit_lot_id = None if test_access else consume_user_credit(user["id"])
-    if not test_access and credit_lot_id is None:
+    credit_lot_id = None if (test_access or admin_access) else consume_user_credit(user["id"])
+    if not (test_access or admin_access) and credit_lot_id is None:
         available = get_user_credit_balance(user["id"])
         raise HTTPException(status_code=402, detail=f"Créditos insuficientes. Saldo actual: {available}.")
 
@@ -2316,6 +2319,7 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         generation_json = {
             "provider": "mureka", "mode": "generate",
             "submission": result, "credit_lot_id": credit_lot_id,
+            "admin_unlimited_generation": admin_access,
             "reference_id": reference_id or None,
             "vocal_id": vocal_id or None
         }
