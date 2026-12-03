@@ -2308,3 +2308,8 @@ select option {
         min-width: 0;
     }
 }
+
+
+/* Comunidade persistente dentro da navegação SPA */
+.community-embed-frame { display:block; width:100%; height:calc(100vh - 155px); min-height:680px; border:0; border-radius:14px; background:#0b0e14; }
+@media(max-width:768px) { .community-embed-frame { height:calc(100dvh - 135px); min-height:620px; } }
