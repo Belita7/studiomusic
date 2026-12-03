@@ -13,6 +13,7 @@ const state = {
     users: [],
     songs: [],
     payments: [],
+    subscriptions: [],
     plans: [],
     me: null,
     supportTickets: [],
@@ -395,7 +396,7 @@ function modal({
         $("adminNote")?.classList.toggle("hidden", !note);
         if ($("noteLabel")) {
             $("noteLabel").textContent = requireNote
-                ? "Nota de auditoria obrigatória (confirmação no extracto/conta)"
+                ? "Motivo obrigatório (mínimo de 8 caracteres)"
                 : "Nota administrativa (opcional)";
         }
 
@@ -755,6 +756,52 @@ function renderUsers() {
         "hidden",
         filtered.length > 0
     );
+}
+
+
+/* =========================================================
+   SUBSCRIÇÕES — GESTÃO ADMINISTRATIVA
+   ========================================================= */
+function renderSubscriptions() {
+    const table = $("subscriptionsTable");
+    if (!table) return;
+    const search = ($("subscriptionSearch")?.value || "").trim().toLowerCase();
+    const filter = $("subscriptionStatusFilter")?.value || "all";
+    const items = (state.subscriptions || []).filter(item => {
+        const text = `${item.user_name || ""} ${item.user_email || ""} ${item.plan_name || ""} ${item.id || ""}`.toLowerCase();
+        const status = String(item.status || "").toLowerCase();
+        const matchesStatus = filter === "all" ||
+            (filter === "active" && status === "active") ||
+            (filter === "cancelled" && status === "cancelled") ||
+            (filter === "expired" && status === "expired");
+        return text.includes(search) && matchesStatus;
+    });
+    set("subscriptionsTotalLabel", `${items.length} subscrições`);
+    if (!items.length) {
+        table.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;">Não existem subscrições para os filtros seleccionados.</td></tr>';
+        return;
+    }
+    table.innerHTML = items.map(item => {
+        const status = String(item.status || "").toLowerCase();
+        const scheduled = yes(item.cancel_at_period_end);
+        const statusText = scheduled ? "Cancelamento agendado" : statusLabel(status);
+        const statusType = status === "active" ? (scheduled ? "pending" : "active") : status;
+        const actions = status === "active" && !scheduled
+            ? action("cancel-subscription-immediate", item.id, "cancel", "Cancelar imediatamente") +
+              action("cancel-subscription-period-end", item.id, "event_busy", "Cancelar no fim do período")
+            : action("subscription-history", item.id, "history", "Consultar histórico");
+        return `
+            <tr>
+                <td>#${Number(item.id)}</td>
+                <td><strong>${esc(item.user_name || "Sem nome")}</strong><small class="payment-audit-meta">${esc(item.user_email || "")}</small></td>
+                <td>${esc(item.plan_name || "—")}</td>
+                <td>${badge(statusText, statusType)}</td>
+                <td>${esc(fmtDate(item.expires_at))}</td>
+                <td>${esc(item.billing_provider || "Manual")}</td>
+                <td class="align-right"><div class="table-actions">${actions}</div></td>
+            </tr>
+        `;
+    }).join("");
 }
 
 
@@ -1231,6 +1278,7 @@ function renderCharts() {
 function renderAll() {
     renderOverview();
     renderUsers();
+    renderSubscriptions();
     renderMusic();
     renderPayments();
     renderCommunity();
@@ -1269,6 +1317,7 @@ async function loadAll(silent = false) {
             request("/api/admin/users"),
             request("/api/admin/music"),
             request("/api/admin/payments"),
+            request("/api/admin/subscriptions"),
             request("/api/plans")
         ]);
 
@@ -1276,6 +1325,7 @@ async function loadAll(silent = false) {
             ["utilizadores", "users"],
             ["músicas", "songs"],
             ["pagamentos", "payments"],
+            ["subscrições", "subscriptions"],
             ["planos", "plans"]
         ];
 
@@ -1304,6 +1354,8 @@ async function loadAll(silent = false) {
                 if (key === "plans") {
                     state.plans = Array.isArray(result.value?.plans) ? result.value.plans : [];
                     renderAdminPlans();
+                } else if (key === "subscriptions") {
+                    state.subscriptions = Array.isArray(result.value?.subscriptions) ? result.value.subscriptions : [];
                 } else {
                     state[key] = normaliseList(result.value, key);
                 }
@@ -1453,6 +1505,9 @@ async function handleAction(name, id) {
     const payment = state.payments.find(
         item => Number(item.id) === id
     );
+    const subscription = (state.subscriptions || []).find(
+        item => Number(item.id) === id
+    );
 
     if (name === "play") {
         return playSong(song);
@@ -1470,7 +1525,36 @@ async function handleAction(name, id) {
     let options = {};
     let config = {};
 
-    if (name === "toggle-user" && user) {
+    if ((name === "cancel-subscription-immediate" || name === "cancel-subscription-period-end") && subscription) {
+        const immediate = name === "cancel-subscription-immediate";
+        config = {
+            title: immediate ? "Cancelar subscrição imediatamente" : "Agendar cancelamento",
+            message: immediate
+                ? `A subscrição de ${subscription.user_name || subscription.user_email} será cancelada agora e o acesso pago será bloqueado. Os pagamentos e os registos não serão apagados.`
+                : `A subscrição de ${subscription.user_name || subscription.user_email} continuará activa até ao fim do período já pago e não será renovada.`,
+            confirmText: immediate ? "Cancelar agora" : "Agendar cancelamento",
+            danger: immediate,
+            note: true,
+            requireNote: true
+        };
+        path = `/api/admin/subscriptions/${id}/cancel`;
+    }
+
+    else if (name === "subscription-history" && subscription) {
+        try {
+            const result = await request(`/api/admin/subscriptions/${id}/history`);
+            const history = Array.isArray(result.history) ? result.history : [];
+            const details = history.length
+                ? history.map(entry => `${fmtDate(entry.created_at)} — ${entry.action === "cancel_immediately" ? "Cancelamento imediato" : "Cancelamento no fim do período"}\nAdministrador: ${entry.admin_name || entry.admin_email || "—"}\nMotivo: ${entry.reason}`).join("\n\n")
+                : "Ainda não existem alterações administrativas registadas.";
+            window.alert(details);
+        } catch (error) {
+            toast(error.message, true);
+        }
+        return;
+    }
+
+    else if (name === "toggle-user" && user) {
         if (Number(user.id) === Number(state.me?.id)) {
             toast("Não podes bloquear a tua própria conta.", true);
             return;
@@ -1583,6 +1667,14 @@ async function handleAction(name, id) {
     const accepted = await modal(config);
 
     if (!accepted) return;
+
+    if (name === "cancel-subscription-immediate" || name === "cancel-subscription-period-end") {
+        options.method = "POST";
+        options.body = JSON.stringify({
+            mode: name === "cancel-subscription-immediate" ? "immediate" : "period_end",
+            reason: accepted.note
+        });
+    }
 
     if (
         name === "confirm-payment" ||
@@ -1746,6 +1838,12 @@ async function init() {
             }).catch(() => {});
         }
     }, 15000);
+
+    // Filtros das subscrições.
+    ["subscriptionSearch", "subscriptionStatusFilter"].forEach(id => {
+        $(id)?.addEventListener("input", renderSubscriptions);
+        $(id)?.addEventListener("change", renderSubscriptions);
+    });
 
     // Filtros dos utilizadores.
     ["userSearch", "userStatusFilter", "userRoleFilter"]
