@@ -1966,8 +1966,8 @@ async def update_my_profile_photo(
         ".webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
         ".gif": content.startswith((b"GIF87a", b"GIF89a")),
         ".bmp": content.startswith(b"BM"),
-        ".tif": content.startswith((b"II*\\x00", b"MM\\x00*")),
-        ".tiff": content.startswith((b"II*\\x00", b"MM\\x00*"))
+        ".tif": content.startswith((b"II*\x00", b"MM\x00*")),
+        ".tiff": content.startswith((b"II*\x00", b"MM\x00*"))
     }
     if extension in signatures and not signatures[extension]:
         raise HTTPException(status_code=400, detail="O conteúdo do ficheiro não corresponde ao formato de imagem indicado.")
