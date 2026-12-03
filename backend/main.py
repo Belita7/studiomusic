@@ -1923,21 +1923,29 @@ async def update_my_profile_photo(
 ):
     """Envia a fotografia para Cloudinary e guarda apenas o URL no PostgreSQL."""
 
-    allowed_types = {
-        "image/jpeg": ".jpg",
-        "image/png": ".png",
-        "image/webp": ".webp"
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    filename_extension = Path(file.filename or "").suffix.lower()
+    supported_extensions = {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp",
+        ".tif", ".tiff", ".avif", ".heic", ".heif", ".ico"
+    }
+    supported_mime_types = {
+        "image/jpeg", "image/png", "image/webp", "image/gif",
+        "image/bmp", "image/x-ms-bmp", "image/tiff",
+        "image/avif", "image/heic", "image/heif",
+        "image/vnd.microsoft.icon", "image/x-icon"
     }
 
-    extension = allowed_types.get(file.content_type)
-    if not extension:
-        raise HTTPException(
-            status_code=400,
-            detail="Formato inválido. Utilize JPG, PNG ou WEBP."
-        )
+    if content_type == "image/svg+xml" or filename_extension == ".svg":
+        raise HTTPException(status_code=415, detail="O formato SVG não é aceite para fotografias de perfil.")
+    if not content_type.startswith("image/") and filename_extension not in supported_extensions:
+        raise HTTPException(status_code=415, detail="O ficheiro enviado não é reconhecido como imagem.")
+    if content_type not in supported_mime_types and filename_extension not in supported_extensions:
+        raise HTTPException(status_code=415, detail="Formato de imagem não suportado pelo serviço de imagens.")
 
-    content = await file.read()
-    max_size = 5 * 1024 * 1024
+    extension = filename_extension if filename_extension in supported_extensions else ".img"
+    max_size = 4 * 1024 * 1024
+    content = await file.read(max_size + 1)
 
     if not content:
         raise HTTPException(
@@ -1948,24 +1956,25 @@ async def update_my_profile_photo(
     if len(content) > max_size:
         raise HTTPException(
             status_code=413,
-            detail="A fotografia não pode ultrapassar 5 MB."
+            detail="A fotografia não pode ultrapassar 4 MB."
         )
 
-    valid_signatures = {
-        ".jpg": content.startswith(b"\\xff\\xd8\\xff"),
-        ".png": content.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
-        ".webp": (
-            len(content) >= 12
-            and content[:4] == b"RIFF"
-            and content[8:12] == b"WEBP"
-        )
+    signatures = {
+        ".jpg": content.startswith(bytes.fromhex("FFD8FF")),
+        ".jpeg": content.startswith(bytes.fromhex("FFD8FF")),
+        ".png": content.startswith(bytes.fromhex("89504E470D0A1A0A")),
+        ".webp": len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP",
+        ".gif": content.startswith((b"GIF87a", b"GIF89a")),
+        ".bmp": content.startswith(b"BM"),
+        ".tif": content.startswith((b"II*\\x00", b"MM\\x00*")),
+        ".tiff": content.startswith((b"II*\\x00", b"MM\\x00*"))
     }
-
-    if not valid_signatures.get(extension, False):
-        raise HTTPException(
-            status_code=400,
-            detail="O conteúdo do ficheiro não corresponde a uma imagem válida."
-        )
+    if extension in signatures and not signatures[extension]:
+        raise HTTPException(status_code=400, detail="O conteúdo do ficheiro não corresponde ao formato de imagem indicado.")
+    if extension in {".avif", ".heic", ".heif"} and not (len(content) >= 12 and content[4:8] == b"ftyp"):
+        raise HTTPException(status_code=400, detail="O ficheiro AVIF/HEIC não parece ser uma imagem válida.")
+    if not content:
+        raise HTTPException(status_code=400, detail="O ficheiro enviado está vazio.")
 
     cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
     api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
@@ -2545,10 +2554,8 @@ def favorite_music(
         user
     )
 
-    if song.get(
-        "status"
-    ) != "completed":
-
+    song_status = str(song.get("status") or "").strip().lower()
+    if song_status not in {"completed", "complete", "succeeded", "success"}:
         raise HTTPException(
             status_code=400,
             detail="A música ainda não está disponível."
