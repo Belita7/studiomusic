@@ -5526,6 +5526,9 @@ def process_paddle_transaction(
         connection, payment["id"], subscription_local_id,
         period_start, period_end, now
     )
+    qualify_referral_for_paid_subscription(
+        connection, int(payment["user_id"]), int(payment["id"])
+    )
 
 
 # ============================================================
