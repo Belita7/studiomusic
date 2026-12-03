@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 from functools import lru_cache
 from decimal import Decimal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 import ipaddress
 import socket
 
@@ -3603,17 +3603,52 @@ def admin_download_music(
         raise HTTPException(status_code=404, detail="O ficheiro de áudio externo não está disponível.")
 
     try:
-        resolved = socket.getaddrinfo(parsed_url.hostname, parsed_url.port or 443, type=socket.SOCK_STREAM)
-        for address in resolved:
-            ip = ipaddress.ip_address(address[4][0])
-            if not ip.is_global:
-                raise HTTPException(status_code=400, detail="Endereço externo de áudio não permitido.")
-        upstream = requests.get(external_url, stream=True, timeout=(10, 120), allow_redirects=False)
-        if 300 <= upstream.status_code < 400:
-            upstream.close()
-            raise HTTPException(status_code=502, detail="O fornecedor redireccionou o áudio; tente novamente mais tarde.")
-        upstream.raise_for_status()
-    except requests.RequestException:
+        download_url = external_url
+        upstream = None
+
+        # A Mureka pode redireccionar o URL de resultado para um CDN.
+        # Seguir cada redireccionamento manualmente permite validar o destino.
+        for redirect_count in range(6):
+            current = urlparse(download_url)
+            if current.scheme != "https" or not current.hostname:
+                raise HTTPException(status_code=400, detail="Destino externo de áudio não permitido.")
+
+            resolved = socket.getaddrinfo(
+                current.hostname,
+                current.port or 443,
+                type=socket.SOCK_STREAM
+            )
+            if not resolved:
+                raise HTTPException(status_code=502, detail="Não foi possível resolver o servidor de áudio.")
+
+            for address in resolved:
+                ip = ipaddress.ip_address(address[4][0])
+                if not ip.is_global:
+                    raise HTTPException(status_code=400, detail="Endereço externo de áudio não permitido.")
+
+            upstream = requests.get(
+                download_url,
+                stream=True,
+                timeout=(10, 120),
+                allow_redirects=False
+            )
+
+            if upstream.status_code in {301, 302, 303, 307, 308}:
+                location = upstream.headers.get("Location")
+                upstream.close()
+                if not location or redirect_count >= 5:
+                    raise HTTPException(status_code=502, detail="Redireccionamento de áudio inválido ou excessivo.")
+                download_url = urljoin(download_url, location)
+                continue
+
+            upstream.raise_for_status()
+            break
+        else:
+            raise HTTPException(status_code=502, detail="Não foi possível localizar o ficheiro de áudio.")
+
+    except HTTPException:
+        raise
+    except (requests.RequestException, OSError, ValueError):
         logger.exception("Falha ao obter áudio externo para download (song_id=%s).", song_id)
         raise HTTPException(status_code=502, detail="Não foi possível obter o áudio do fornecedor.")
 
