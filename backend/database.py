@@ -19,6 +19,7 @@
 
 import os
 import re
+import secrets
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -178,6 +179,46 @@ def init_database():
             )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_signup_rewards_user ON signup_reward_grants(user_id)")
+        cur.execute("ALTER TABLE credit_lots ADD COLUMN IF NOT EXISTS credit_source TEXT NOT NULL DEFAULT 'subscription'")
+        cur.execute("""
+            UPDATE credit_lots AS lots
+            SET credit_source = 'signup'
+            FROM signup_reward_grants AS grants
+            WHERE grants.credit_lot_id = lots.id
+              AND lots.credit_source = 'subscription'
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS referral_codes (
+                user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                code TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_referrals (
+                id BIGSERIAL PRIMARY KEY,
+                inviter_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                invitee_id BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                referral_code TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                qualified_payment_id BIGINT UNIQUE REFERENCES payments(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL,
+                qualified_at TEXT
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_user_referrals_inviter ON user_referrals(inviter_id, status)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS referral_reward_grants (
+                id BIGSERIAL PRIMARY KEY,
+                inviter_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                reward_number INTEGER NOT NULL,
+                qualified_referrals INTEGER NOT NULL,
+                credit_lot_id BIGINT,
+                created_at TEXT NOT NULL,
+                UNIQUE(inviter_id, reward_number)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_referral_rewards_inviter ON referral_reward_grants(inviter_id)")
         # Os créditos promocionais não pertencem a uma subscrição paga.
         # Permitir lotes com subscription_id NULL sem alterar os lotes antigos.
         cur.execute("ALTER TABLE credit_lots ALTER COLUMN subscription_id DROP NOT NULL")
@@ -374,6 +415,7 @@ def get_user_credit_summary(user_id: int):
                 credit_lots.starts_at,
                 credit_lots.expires_at,
                 credit_lots.created_at,
+                credit_lots.credit_source,
                 plans.name AS plan_name,
                 plans.code AS plan_code
             FROM credit_lots
@@ -642,6 +684,150 @@ def create_indexes():
         connection.commit()
 
 
+
+
+# ============================================================
+# PROGRAMA DE CONVITES / REFERÊNCIAS
+# ============================================================
+
+def get_or_create_referral_code(user_id: int):
+    """Devolve um código estável e exclusivo para cada utilizador."""
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT code FROM referral_codes WHERE user_id = ?",
+            (int(user_id),)
+        ).fetchone()
+        if row:
+            return str(row["code"])
+
+        code = "SM" + secrets.token_hex(5).upper()
+        now = datetime.utcnow().isoformat()
+        connection.execute("""
+            INSERT INTO referral_codes (user_id, code, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT (user_id) DO NOTHING
+        """, (int(user_id), code, now))
+        row = connection.execute(
+            "SELECT code FROM referral_codes WHERE user_id = ?",
+            (int(user_id),)
+        ).fetchone()
+        if not row:
+            raise RuntimeError("Não foi possível criar o código de convite.")
+        return str(row["code"])
+
+
+def get_referral_summary(user_id: int):
+    """Estatísticas privadas dos convites e das recompensas do utilizador."""
+    with get_connection() as connection:
+        counts = connection.execute("""
+            SELECT
+                COUNT(*) AS total_invites,
+                COUNT(*) FILTER (WHERE status = 'qualified') AS qualified_invites,
+                COUNT(*) FILTER (WHERE status = 'pending') AS pending_invites
+            FROM user_referrals
+            WHERE inviter_id = ?
+        """, (int(user_id),)).fetchone()
+        rewards = connection.execute("""
+            SELECT COUNT(*) AS rewards_earned
+            FROM referral_reward_grants
+            WHERE inviter_id = ?
+        """, (int(user_id),)).fetchone()
+
+    qualified = int(counts["qualified_invites"] or 0)
+    return {
+        "total_invites": int(counts["total_invites"] or 0),
+        "qualified_invites": qualified,
+        "pending_invites": int(counts["pending_invites"] or 0),
+        "rewards_earned": int(rewards["rewards_earned"] or 0),
+        "progress_to_next_reward": qualified % 4,
+        "invites_until_reward": 4 - (qualified % 4),
+    }
+
+
+def qualify_referral_for_paid_subscription(connection, invitee_id: int, payment_id: int):
+    """
+    Converte um convite apenas após pagamento confirmado.
+    Concede uma música por cada grupo completo de quatro, sem duplicar.
+    Deve ser chamada dentro da transacção que confirma o pagamento.
+    """
+    now = datetime.utcnow().isoformat()
+    referral = connection.execute("""
+        SELECT id, inviter_id, status
+        FROM user_referrals
+        WHERE invitee_id = ?
+        FOR UPDATE
+    """, (int(invitee_id),)).fetchone()
+    if not referral:
+        return 0
+
+    if referral["status"] == "pending":
+        connection.execute("""
+            UPDATE user_referrals
+            SET status = 'qualified', qualified_payment_id = ?, qualified_at = ?
+            WHERE id = ? AND status = 'pending'
+        """, (int(payment_id), now, int(referral["id"])))
+
+    inviter_id = int(referral["inviter_id"])
+    qualified = connection.execute("""
+        SELECT COUNT(*) AS total
+        FROM user_referrals
+        WHERE inviter_id = ? AND status = 'qualified'
+    """, (inviter_id,)).fetchone()
+    reward_count = int(qualified["total"] or 0) // 4
+    existing = connection.execute("""
+        SELECT COUNT(*) AS total
+        FROM referral_reward_grants
+        WHERE inviter_id = ?
+    """, (inviter_id,)).fetchone()
+    existing_count = int(existing["total"] or 0)
+    if reward_count <= existing_count:
+        return 0
+
+    free_plan = connection.execute(
+        "SELECT id FROM plans WHERE code = 'free' LIMIT 1"
+    ).fetchone()
+    if not free_plan:
+        raise RuntimeError("Plano gratuito não encontrado para a recompensa de convite.")
+
+    granted = 0
+    for reward_number in range(existing_count + 1, reward_count + 1):
+        grant = connection.execute("""
+            INSERT INTO referral_reward_grants (
+                inviter_id, reward_number, qualified_referrals, created_at
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT (inviter_id, reward_number) DO NOTHING
+        """, (inviter_id, reward_number, reward_number * 4, now))
+        if grant.rowcount != 1:
+            continue
+
+        lot = connection.execute("""
+            INSERT INTO credit_lots (
+                user_id, plan_id, payment_id, subscription_id,
+                credits_total, credits_remaining, starts_at, expires_at,
+                created_at, credit_source
+            ) VALUES (?, ?, NULL, NULL, 1, 1, ?, NULL, ?, 'referral')
+        """, (inviter_id, int(free_plan["id"]), now, now))
+        connection.execute("""
+            UPDATE referral_reward_grants
+            SET credit_lot_id = ?
+            WHERE inviter_id = ? AND reward_number = ?
+        """, (lot.lastrowid, inviter_id, reward_number))
+        granted += 1
+
+    return granted
+
+
+def get_credit_lot_source(credit_lot_id: int):
+    if credit_lot_id is None:
+        return None
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT credit_source FROM credit_lots WHERE id = ?",
+            (int(credit_lot_id),)
+        ).fetchone()
+    return str(row["credit_source"]) if row else None
+
+
 # ============================================================
 # USERS
 # ============================================================
@@ -651,7 +837,8 @@ def create_user(
     email: str,
     password_hash: str,
     is_admin: bool = False,
-    grant_signup_reward: bool = False
+    grant_signup_reward: bool = False,
+    referral_code: Optional[str] = None
 ):
 
     created_at = datetime.utcnow().isoformat()
@@ -683,6 +870,21 @@ def create_user(
         if grant_signup_reward:
             _grant_signup_song_credit(connection, int(user_id))
 
+        # Atribuir o convite durante o registo, na mesma transacção.
+        code = str(referral_code or "").strip().upper()
+        if code:
+            referral = connection.execute(
+                "SELECT user_id FROM referral_codes WHERE code = ? FOR UPDATE",
+                (code,)
+            ).fetchone()
+            if referral and int(referral["user_id"]) != int(user_id):
+                connection.execute("""
+                    INSERT INTO user_referrals (
+                        inviter_id, invitee_id, referral_code, status, created_at
+                    ) VALUES (?, ?, ?, 'pending', ?)
+                    ON CONFLICT (invitee_id) DO NOTHING
+                """, (int(referral["user_id"]), int(user_id), code, created_at))
+
         connection.commit()
 
         return user_id
@@ -711,8 +913,9 @@ def _grant_signup_song_credit(connection, user_id: int):
     lot = connection.execute("""
         INSERT INTO credit_lots (
             user_id, plan_id, payment_id, subscription_id,
-            credits_total, credits_remaining, starts_at, expires_at, created_at
-        ) VALUES (?, ?, NULL, NULL, 1, 1, ?, NULL, ?)
+            credits_total, credits_remaining, starts_at, expires_at, created_at,
+            credit_source
+        ) VALUES (?, ?, NULL, NULL, 1, 1, ?, NULL, ?, 'signup')
     """, (user_id, free_plan["id"], now, now))
 
     connection.execute("""
