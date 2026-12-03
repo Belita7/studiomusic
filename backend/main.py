@@ -2332,18 +2332,10 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
 
 @app.get("/api/music")
 def list_user_music(user=Depends(get_current_user)):
-    songs = get_songs() or []
-    owned_songs = [
-        song for song in songs
-        if isinstance(song, dict)
-        and song.get("user_id") is not None
-        and int(song.get("user_id")) == int(user["id"])
-    ]
-    owned_songs.sort(
-        key=lambda item: str(item.get("created_at") or ""),
-        reverse=True
-    )
-    return [serialize_song(song, user=user) for song in owned_songs]
+    # Filtrar no PostgreSQL evita carregar músicas de todos os utilizadores
+    # para depois as descartar no backend.
+    songs = get_songs(user_id=int(user["id"])) or []
+    return [serialize_song(song, user=user) for song in songs]
 
 
 @app.get("/api/music/favorites")
