@@ -965,6 +965,9 @@ async function loadSongs(silent = false) {
         return;
     }
 
+    // Carregar favoritos em paralelo sem atrasar a apresentação das músicas.
+    const favoritesPromise = loadFavorites();
+
     if (!silent) {
         container.innerHTML = `
             <div class="empty-state">
@@ -1006,6 +1009,7 @@ async function loadSongs(silent = false) {
 
         allSongs = songs;
         renderSongs(allSongs);
+        void favoritesPromise;
 
     } catch (error) {
         console.error("Erro ao carregar Minhas músicas:", error);
