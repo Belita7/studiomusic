@@ -1833,3 +1833,11 @@ FIM DO PERFIL.CSS
     .referral-link-row { flex-direction: column; }
     .referral-progress > div:first-child { flex-direction: column; }
 }
+
+/* Cartaz oficial do programa de convites */
+.referral-poster-card{margin-top:20px;padding:18px;border:1px solid rgba(255,255,255,.1);border-radius:14px;background:#111722}
+.referral-poster-card h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;color:#fff;font-size:16px}
+.referral-poster-card h3 .material-icons{color:#ff9148}
+.referral-poster-card p{margin:0 0 14px;color:#aeb8ca;font-size:13px;line-height:1.55}
+.referral-poster-card img{display:block;width:100%;height:auto;max-width:900px;margin:0 auto 14px;border-radius:10px;border:1px solid rgba(255,255,255,.12)}
+.referral-poster-card .btn{display:inline-flex;align-items:center;gap:7px}
