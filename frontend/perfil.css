@@ -1746,3 +1746,90 @@ TELEMÓVEIS PEQUENOS
 /* ============================================================
 FIM DO PERFIL.CSS
 ============================================================ */
+
+/* ============================================================
+   PROGRAMA DE CONVITES
+============================================================ */
+.referral-card {
+    display: grid;
+    gap: 20px;
+    padding: 22px;
+    border: 1px solid var(--profile-border);
+    border-radius: 16px;
+    background: var(--profile-card);
+}
+.referral-link-box label {
+    display: block;
+    margin-bottom: 9px;
+    color: var(--profile-text-secondary);
+    font-size: .88rem;
+}
+.referral-link-row {
+    display: flex;
+    gap: 9px;
+    margin-bottom: 12px;
+}
+.referral-link-row input {
+    min-width: 0;
+    flex: 1;
+    padding: 12px;
+    border: 1px solid var(--profile-border);
+    border-radius: 9px;
+    background: var(--profile-bg);
+    color: var(--profile-text);
+}
+.referral-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+.referral-stats-grid > div {
+    display: grid;
+    gap: 7px;
+    padding: 15px;
+    border: 1px solid var(--profile-border);
+    border-radius: 12px;
+    background: var(--profile-bg);
+}
+.referral-stats-grid small,
+.referral-progress small {
+    color: var(--profile-text-secondary);
+}
+.referral-stats-grid strong {
+    color: var(--profile-text);
+    font-size: 1.55rem;
+}
+.referral-progress > div:first-child {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+.referral-progress-track {
+    height: 9px;
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--profile-border);
+}
+.referral-progress-track span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--profile-primary);
+    transition: width .25s ease;
+}
+.referral-terms,
+.referral-status-message {
+    margin: 0;
+    color: var(--profile-text-secondary);
+    font-size: .88rem;
+    line-height: 1.55;
+}
+.referral-status-message.is-error {
+    color: #ff7777;
+}
+@media (max-width: 600px) {
+    .referral-stats-grid { grid-template-columns: 1fr; }
+    .referral-link-row { flex-direction: column; }
+    .referral-progress > div:first-child { flex-direction: column; }
+}
