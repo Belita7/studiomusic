@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StudioMusic.AI — Player da Comunidade</title>
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--orange:#ff7900;--panel:#151820;--muted:#9ca3af}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#25202a,#090a0e 58%);color:#fff;font-family:Arial,sans-serif;padding:22px}
+.player{max-width:520px;margin:0 auto;background:rgba(21,24,32,.96);border:1px solid #34343d;border-radius:22px;padding:22px;box-shadow:0 18px 55px #0008}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;font-weight:800;font-size:18px}.brand .material-icons{font-size:30px;color:var(--orange)}
+.cover{width:min(100%,300px);aspect-ratio:1;margin:25px auto 20px;border-radius:18px;background:#242832;display:grid;place-items:center;overflow:hidden;box-shadow:0 12px 35px #0008}.cover img{width:100%;height:100%;object-fit:cover}.cover .material-icons{font-size:90px;color:var(--orange)}
+h1{font-size:21px;text-align:center;margin:0 0 6px;overflow-wrap:anywhere}.artist{text-align:center;color:var(--muted);margin:0 0 20px}
+.timeline{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12px}input[type=range]{accent-color:var(--orange);min-width:0;flex:1;cursor:pointer}
+.controls{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;margin:18px 0}.controls button,.secondary button{border:1px solid #3a414d;background:#222833;color:#fff;border-radius:12px;min-width:42px;height:42px;cursor:pointer}.controls button .material-icons{font-size:22px}.controls .primary{background:var(--orange);border-color:var(--orange);width:56px;height:56px;border-radius:50%}.controls .primary .material-icons{font-size:30px}.controls button.active{color:var(--orange);border-color:var(--orange);background:#3a2618}.controls button[hidden]{display:none}
+.secondary{display:flex;justify-content:space-between;align-items:center;gap:10px}.secondary button{padding:0 12px;width:auto}.status{text-align:center;color:var(--muted);font-size:12px;min-height:18px;margin-top:16px}.queue{margin-top:18px;border-top:1px solid #34343d;padding-top:12px}.queue h2{font-size:14px;color:#ddd}.queue-list{max-height:210px;overflow:auto}.track{display:flex;width:100%;gap:10px;align-items:center;text-align:left;padding:10px;border:0;border-radius:9px;background:transparent;color:#eee;cursor:pointer}.track:hover,.track.current{background:#2b2b31}.track .material-icons{color:var(--orange)}.track span:nth-child(2){min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.track small{display:block;color:var(--muted)}
+</style>
+</head>
+<body>
+<main class="player">
+  <div class="brand"><span class="material-icons">graphic_eq</span><span>StudioMusic.AI <span style="color:var(--orange)">· Comunidade</span></span></div>
+  <div class="cover" id="cover"><span class="material-icons">music_note</span></div>
+  <h1 id="title">A carregar música…</h1><p class="artist" id="artist">Player autónomo</p>
+  <audio id="audio" preload="metadata"></audio>
+  <div class="timeline"><span id="current">0:00</span><input id="seek" type="range" min="0" max="100" step=".1" value="0"><span id="duration">0:00</span></div>
+  <div class="controls">
+    <button id="prev" title="Anterior"><span class="material-icons">skip_previous</span></button>
+    <button id="back" title="Recuar 10 segundos"><span class="material-icons">replay_10</span></button>
+    <button id="play" class="primary" title="Reproduzir"><span class="material-icons">play_arrow</span></button>
+    <button id="forward" title="Avançar 10 segundos"><span class="material-icons">forward_10</span></button>
+    <button id="next" title="Seguinte"><span class="material-icons">skip_next</span></button>
+    <button id="repeatAll" title="Repetir todas" aria-pressed="false"><span class="material-icons">repeat</span></button>
+    <button id="repeatOne" title="Repetir música actual" aria-pressed="false"><span class="material-icons">repeat_one</span></button>
+  </div>
+  <div class="secondary"><button id="queueToggle"><span class="material-icons" style="vertical-align:middle">queue_music</span> Playlist</button><button id="close"><span class="material-icons" style="vertical-align:middle">close</span> Fechar player</button></div>
+  <div class="status" id="status">A ligar à comunidade…</div>
+  <section class="queue" id="queuePanel" hidden><h2>Fila de reprodução</h2><div class="queue-list" id="queue"></div></section>
+</main>
+<script>
+(() => {
+ const API="https://studiomusic.onrender.com", $=id=>document.getElementById(id);
+ const audio=$("audio"), params=new URLSearchParams(location.search);
+ let songs=[], index=0, repeat="off";
+ const token=()=>localStorage.getItem("access_token")||sessionStorage.getItem("access_token")||"";
+ const media=v=>{try{const u=new URL(v||"",API);return ["http:","https:"].includes(u.protocol)?u.href:""}catch{return ""}};
+ const id=s=>Number(s.id??s.song_id);
+ const title=s=>s.title||s.name||s.song_title||"Música da comunidade";
+ const artist=s=>s.owner_name||s.username||s.creator_name||s.author_name||"Artista StudioMusic";
+ const url=s=>media(s.audio_url||s.url||s.audioUrl);
+ const cover=s=>media(s.cover_url||s.coverUrl);
+ const time=n=>{if(!Number.isFinite(n))return "0:00";n=Math.floor(n);return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")};
+ function status(t){$("status").textContent=t}
+ function paintRepeat(){
+  const all=$("repeatAll"),one=$("repeatOne");
+  all.hidden=repeat==="one";one.hidden=repeat==="all";
+  all.classList.toggle("active",repeat==="all");one.classList.toggle("active",repeat==="one");
+  all.setAttribute("aria-pressed",String(repeat==="all"));one.setAttribute("aria-pressed",String(repeat==="one"));
+ }
+ function setRepeat(mode){repeat=repeat===mode?"off":mode;paintRepeat();status(repeat==="off"?"Repetição desactivada":repeat==="all"?"A repetir todas as músicas":"A repetir a música actual")}
+ function renderQueue(){
+  $("queue").innerHTML=songs.map((s,i)=>'<button class="track '+(i===index?"current":"")+'" data-i="'+i+'"><span class="material-icons">'+(i===index?"graphic_eq":"music_note")+'</span><span>'+esc(title(s))+'<small>'+esc(artist(s))+'</small></span></button>').join("");
+ }
+ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+ async function play(i){
+  if(!songs.length)return;
+  index=(i+songs.length)%songs.length;const s=songs[index],src=url(s);
+  if(!src){status("Esta música não tem um endereço de áudio válido.");return}
+  $("title").textContent=title(s);$("artist").textContent=artist(s);
+  const c=cover(s);$("cover").innerHTML=c?'<img src="'+esc(c)+'" alt="">':'<span class="material-icons">music_note</span>';
+  renderQueue();audio.src=src;audio.load();
+  try{await audio.play();$("play").innerHTML='<span class="material-icons">pause</span>';status("A reproduzir — podes navegar noutras páginas do StudioMusic.AI.")}catch(e){$("play").innerHTML='<span class="material-icons">play_arrow</span>';status("Clica em Reproduzir para iniciar o áudio.")}
+ }
+ $("play").onclick=async()=>{if(!audio.src){await play(index);return}if(audio.paused){try{await audio.play()}catch{status("Não foi possível iniciar a reprodução.")}}else audio.pause()};
+ audio.onplay=()=>$("play").innerHTML='<span class="material-icons">pause</span>';
+ audio.onpause=()=>$("play").innerHTML='<span class="material-icons">play_arrow</span>';
+ audio.onended=()=>{if(repeat==="one"){audio.currentTime=0;audio.play().catch(()=>{})}else if(index<songs.length-1)play(index+1);else if(repeat==="all")play(0);else status("Playlist concluída.")};
+ $("prev").onclick=()=>play(index-1);$("next").onclick=()=>play(index+1);
+ $("back").onclick=()=>{audio.currentTime=Math.max(0,audio.currentTime-10)};
+ $("forward").onclick=()=>{if(Number.isFinite(audio.duration))audio.currentTime=Math.min(audio.duration,audio.currentTime+10)};
+ $("repeatAll").onclick=()=>setRepeat("all");$("repeatOne").onclick=()=>setRepeat("one");
+ $("seek").oninput=e=>{if(Number.isFinite(audio.duration))audio.currentTime=audio.duration*Number(e.target.value)/100};
+ audio.ontimeupdate=()=>{$("current").textContent=time(audio.currentTime);$("duration").textContent=time(audio.duration);$("seek").value=audio.duration?String(audio.currentTime/audio.duration*100):"0"};
+ $("queueToggle").onclick=()=>{$("queuePanel").hidden=!$("queuePanel").hidden};
+ $("queue").onclick=e=>{const b=e.target.closest("[data-i]");if(b)play(Number(b.dataset.i))};
+ $("close").onclick=()=>{audio.pause();window.close()};
+ async function init(){
+  paintRepeat();
+  try{
+   const headers={Accept:"application/json"};if(token())headers.Authorization="Bearer "+token();
+   const res=await fetch(API+"/api/community",{headers,cache:"no-store"});if(!res.ok)throw new Error("HTTP "+res.status);
+   const data=await res.json();const all=Array.isArray(data)?data:(data.songs||data.items||data.music||data.data||[]);
+   const ids=(params.get("queue")||"").split(",").map(Number).filter(Number.isSafeInteger);
+   songs=(ids.length?ids.map(n=>all.find(s=>id(s)===n)).filter(Boolean):all).filter(s=>url(s));
+   const wanted=Number(params.get("track"));const found=songs.findIndex(s=>id(s)===wanted);index=found>=0?found:0;
+   if(!songs.length){status("Não há músicas reproduzíveis na comunidade.");$("title").textContent="Playlist vazia";return}
+   renderQueue();await play(index);
+  }catch(e){console.error(e);status("Não foi possível carregar a comunidade: "+e.message)}
+ }
+ init();
+})();
+</script>
+</body>
+</html>
