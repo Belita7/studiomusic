@@ -124,13 +124,39 @@ async function apiRequest(endpoint, options = {}) {
         headers["Content-Type"] = "application/json";
     }
 
-    const response = await fetch(
-        `${API_BASE_URL}${endpoint}`,
-        {
-            ...options,
-            headers
+    let response;
+    let lastNetworkError = null;
+
+    // O Render gratuito pode demorar a acordar. Repetimos GET uma vez
+    // antes de apresentar erro ao utilizador.
+    const attempts = (options.method || "GET").toUpperCase() === "GET" ? 2 : 1;
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        try {
+            response = await fetch(
+                `${API_BASE_URL}${endpoint}`,
+                {
+                    ...options,
+                    headers,
+                    cache: "no-store"
+                }
+            );
+            lastNetworkError = null;
+            break;
+        } catch (error) {
+            lastNetworkError = error;
+            if (attempt < attempts) {
+                await new Promise(resolve => setTimeout(resolve, 1200));
+            }
         }
-    );
+    }
+
+    if (lastNetworkError || !response) {
+        console.error("Falha de ligação à API:", endpoint, lastNetworkError);
+        throw new Error(
+            "Não foi possível contactar o servidor. O serviço pode estar a iniciar; tenta actualizar dentro de alguns segundos."
+        );
+    }
 
     let data = {};
 
@@ -843,38 +869,37 @@ function displayBitPayReference(reference) {
 ============================================================ */
 
 async function loadCurrentSubscription() {
+    // Estado padrão: utilizador sem assinatura paga.
+    elements.currentPlanName.textContent = "Gratuito";
+    elements.currentPlanDetails.textContent = "Plano gratuito por defeito.";
+    elements.subscriptionStatus.textContent = "Gratuito";
 
     try {
+        const data = await apiRequest(PAYMENT_ENDPOINTS.subscription);
 
-        const data = await apiRequest(
-            PAYMENT_ENDPOINTS.subscription
-        );
-
-        if (!data.success) {
-            throw new Error("Não foi possível consultar a assinatura.");
+        if (!data || data.success !== true) {
+            throw new Error("A resposta da assinatura não foi reconhecida.");
         }
 
-        currentSubscription =
-            data.subscription ||
-            data;
+        currentSubscription = data.subscription || {
+            ...(data.default_plan || {}),
+            plan_name: data.default_plan?.name || "Gratuito",
+            status: "free",
+            is_free: true
+        };
 
         renderCurrentSubscription();
-
     } catch (error) {
+        console.error("Erro ao consultar assinatura:", error);
 
-        console.error(
-            "Erro ao consultar assinatura:",
-            error
-        );
-
-        elements.currentPlanName.textContent =
-            "Indisponível";
-
+        // Não mostrar "Indisponível" nem o erro técnico do navegador.
+        // Mantém o plano padrão visível e informa que a validação falhou.
+        elements.currentPlanName.textContent = "Gratuito";
         elements.currentPlanDetails.textContent =
-            error.message;
+            "Plano gratuito apresentado por defeito. Não foi possível actualizar a confirmação do servidor; tenta novamente.";
+        elements.subscriptionStatus.textContent = "Por actualizar";
     }
 }
-
 
 function renderCurrentSubscription() {
 
