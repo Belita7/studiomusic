@@ -512,7 +512,8 @@ async function registerUser() {
                 body: JSON.stringify({
                     name: name,
                     email: email,
-                    password: password
+                    password: password,
+                    referral_code: (new URLSearchParams(window.location.search).get("ref") || "").trim().toUpperCase() || null
                 })
             }
         );
