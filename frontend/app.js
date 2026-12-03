@@ -72,6 +72,7 @@ let clearLyricsBtn = null;
 
 let selectedVoiceFile = null;
 let voicePreviewUrl = null;
+let activePlayback = null;
 
 
 /* ============================================================
@@ -89,7 +90,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const allowedPages = new Set(["criar", "musicas", "favoritos", "comunidade", "historico", "pagamentos"]);
     showPage(allowedPages.has(requestedPage) ? requestedPage : "criar");
 
-    checkAPI();
     loadCurrentUser();
 });
 
@@ -230,6 +230,21 @@ function initializeEvents() {
         downloadBtn.addEventListener("click", handleDownload);
     }
 
+    if (audioPlayer) {
+        audioPlayer.addEventListener("play", () => {
+            const current = activePlayback;
+            if (!current) return;
+            addToHistory(current.title, current.url, current.coverUrl || "");
+            if (current.songId) {
+                void saveSongToHistory(current.songId).then(saved => {
+                    if (saved && document.getElementById("page-historico")?.classList.contains("active")) {
+                        void loadHistory();
+                    }
+                });
+            }
+        });
+    }
+
     /*
        CORREÇÃO:
        A pesquisa da comunidade chama a função sem argumentos.
@@ -322,6 +337,7 @@ async function loadCurrentUser() {
 
         const data = await response.json();
         const user = data.user || data;
+        setAPIStatus("online", "Servidor ligado");
 
         const username =
             user.username ||
@@ -338,6 +354,7 @@ async function loadCurrentUser() {
 
     } catch (error) {
         console.error("Erro ao carregar utilizador:", error);
+        setAPIStatus("offline", "Servidor indisponível");
 
         if (userNameElement) {
             userNameElement.textContent = "Utilizador";
@@ -697,11 +714,13 @@ async function generateMusic() {
         showGenerationStatus("Música criada com sucesso!", "A tua música está pronta para reprodução.", true);
         showToast("Música criada com sucesso!", "success");
         showPlayer(generatedTitle, finalAudioUrl, completedSong.duration || duration);
-        addToHistory(generatedTitle, finalAudioUrl);
-        if (completedSong.id || songId) {
-            await saveSongToHistory(completedSong.id || songId);
-        }
-        await loadSongs(true);
+        activePlayback = {
+            songId: Number(completedSong.id || songId) || null,
+            title: generatedTitle,
+            url: finalAudioUrl,
+            coverUrl: completedSong.cover_url || completedSong.coverUrl || ""
+        };
+        void loadSongs(true);
     } catch (error) {
         console.error("Erro ao gerar música:", error);
         const message = error instanceof TypeError && error.message === "Failed to fetch"
@@ -955,9 +974,6 @@ async function loadSongs(silent = false) {
         `;
     }
 
-    // Favoritos são pedidos em paralelo; a lista de músicas não espera por eles.
-    const favoritesPromise = loadFavorites();
-
     try {
         const response = await fetch(`${API_BASE_URL}/api/music`, {
             method: "GET",
@@ -990,10 +1006,6 @@ async function loadSongs(silent = false) {
 
         allSongs = songs;
         renderSongs(allSongs);
-
-        // A actualização dos favoritos termina independentemente da lista.
-        // loadFavorites trata internamente os seus próprios erros.
-        void favoritesPromise;
 
     } catch (error) {
         console.error("Erro ao carregar Minhas músicas:", error);
@@ -1281,13 +1293,14 @@ async function playSong(encodedUrl, encodedTitle, encodedCover = "", songId = nu
     const coverUrl = encodedCover ? decodeURIComponent(encodedCover) : "";
 
     const finalUrl = resolveAudioUrl(url);
+    activePlayback = {
+        songId: Number(songId) > 0 ? Number(songId) : null,
+        title,
+        url: finalUrl,
+        coverUrl
+    };
 
     showPlayer(title, finalUrl);
-    addToHistory(title, finalUrl, coverUrl);
-
-    if (songId !== null && songId !== undefined) {
-        await saveSongToHistory(songId);
-    }
 
     if (audioPlayer) {
         audioPlayer.play().catch(() => {
@@ -2265,58 +2278,67 @@ function addToHistory(title, url, coverUrl = "") {
 }
 
 
-function loadHistory() {
-    if (!historyList) {
-        return;
+async function loadHistory() {
+    if (!historyList) return;
+    historyList.innerHTML = `<div class="empty-state"><span class="material-icons">hourglass_empty</span><p>A carregar o histórico...</p></div>`;
+    const token = localStorage.getItem("access_token");
+    let history = [];
+
+    if (token) {
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/music/history`, {
+                method: "GET",
+                headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+            });
+            const data = await parseResponse(response);
+            if (!response.ok) throw new Error(getErrorMessage(data, `Erro HTTP ${response.status}`));
+            const rows = Array.isArray(data) ? data : (data?.history || data?.songs || []);
+            history = rows.map(song => ({
+                id: song.id ?? song.song_id ?? null,
+                title: song.title || song.name || "Música StudioMusic.AI",
+                url: song.audio_url || song.audioUrl || song.url || song.file_url || song.fileUrl || "",
+                cover_url: song.cover_url || song.coverUrl || "",
+                playedAt: song.played_at || song.playedAt || song.created_at || ""
+            }));
+        } catch (error) {
+            console.error("Erro ao carregar histórico do servidor:", error);
+        }
     }
 
-    const history = getHistory();
-
-    if (history.length === 0) {
+    if (!history.length) history = getHistory();
+    if (!history.length) {
         historyList.innerHTML = `
             <div class="empty-state">
                 <span class="material-icons">history</span>
                 <h3>Histórico vazio</h3>
                 <p>As músicas reproduzidas aparecerão aqui.</p>
-            </div>
-        `;
+            </div>`;
         return;
     }
 
     historyList.innerHTML = history.map(item => {
-        const title = escapeHtml(item.title);
+        const titleText = item.title || "Música StudioMusic.AI";
+        const title = escapeHtml(titleText);
         const url = item.url || "";
         const coverUrl = item.cover_url || "";
-
+        const songId = Number(item.id ?? item.song_id);
+        const validSongId = Number.isSafeInteger(songId) && songId > 0;
+        const playedAt = item.playedAt || item.played_at || item.created_at || "";
         return `
-            <div class="song-card">
-                <div class="song-card-icon">
-                    <span class="material-icons">history</span>
-                </div>
-
+            <div class="song-card" data-song-id="${validSongId ? songId : ""}">
+                <div class="song-card-icon"><span class="material-icons">history</span></div>
                 <div class="song-card-info">
                     <h3>${title}</h3>
-                    <small>${formatDate(item.playedAt)}</small>
+                    ${playedAt ? `<small>${formatDate(playedAt)}</small>` : ""}
                 </div>
-
                 <div class="song-card-actions">
-                    ${
-                        url
-                            ? `
-                                <button
-                                    type="button"
-                                    class="icon-button"
-                                    title="Reproduzir"
-                                    onclick="playSong('${encodeURIComponent(url)}','${encodeURIComponent(item.title)}','${encodeURIComponent(coverUrl)}')"
-                                >
-                                    <span class="material-icons">play_arrow</span>
-                                </button>
-                            `
-                            : ""
-                    }
+                    ${url ? `
+                        <button type="button" class="icon-button" title="Reproduzir"
+                            onclick="playSong('${encodeURIComponent(url)}','${encodeURIComponent(titleText)}','${encodeURIComponent(coverUrl)}',${validSongId ? songId : "null"})">
+                            <span class="material-icons">play_arrow</span>
+                        </button>` : ""}
                 </div>
-            </div>
-        `;
+            </div>`;
     }).join("");
 }
 
