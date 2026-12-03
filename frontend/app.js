@@ -955,6 +955,9 @@ async function loadSongs(silent = false) {
         `;
     }
 
+    // Favoritos são pedidos em paralelo; a lista de músicas não espera por eles.
+    const favoritesPromise = loadFavorites();
+
     try {
         const response = await fetch(`${API_BASE_URL}/api/music`, {
             method: "GET",
@@ -988,12 +991,9 @@ async function loadSongs(silent = false) {
         allSongs = songs;
         renderSongs(allSongs);
 
-        try {
-            await loadFavorites();
-            updateFavoriteButtons();
-        } catch (error) {
-            console.warn("Não foi possível atualizar os favoritos:", error);
-        }
+        // A actualização dos favoritos termina independentemente da lista.
+        // loadFavorites trata internamente os seus próprios erros.
+        void favoritesPromise;
 
     } catch (error) {
         console.error("Erro ao carregar Minhas músicas:", error);
@@ -1085,6 +1085,7 @@ function createSongCard(song) {
                 src="${escapeAttribute(resolveAudioUrl(coverUrl))}"
                 alt="Capa de ${escapeAttribute(title)}"
                 loading="lazy"
+                decoding="async"
                 onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
             >
             <span class="material-icons song-cover-fallback" style="display:none">
