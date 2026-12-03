@@ -30,6 +30,11 @@
     <link rel="stylesheet" href="comunidade.css">
 
 
+<script>
+if (new URLSearchParams(window.location.search).get("embedded") === "1") {
+    document.documentElement.classList.add("community-embedded");
+}
+</script>
 <style id="community-share-styles">
 .community-card.community-shared-highlight{outline:2px solid #ff6b00;box-shadow:0 0 0 5px rgba(255,107,0,.13)}
 .community-share-overlay{position:fixed;inset:0;z-index:10050;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(0,0,0,.72);backdrop-filter:blur(5px)}
@@ -115,6 +120,11 @@ body { width:100%; min-width:320px; overflow-x:hidden; }
   .community-share-dialog { padding:18px; }
   .community-share-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+.community-embedded, .community-embedded body { width:100%; min-width:0; overflow-x:hidden; }
+.community-embedded #sidebar, .community-embedded #menuOverlay, .community-embedded .topbar { display:none !important; }
+.community-embedded .main-content { margin-left:0 !important; width:100% !important; min-height:0 !important; }
+.community-embedded .content { padding:10px !important; }
+.community-embedded .community-player { z-index:20000; }
 
 </style>
 
@@ -575,6 +585,11 @@ body { width:100%; min-width:320px; overflow-x:hidden; }
             preload="metadata"
         ></audio>
 
+        <button type="button" id="communityPlayerMinimize" class="community-player-minimize"
+            title="Minimizar reprodutor" aria-label="Minimizar reprodutor">
+            <span class="material-icons">expand_more</span>
+        </button>
+        <button type="button" id="communityPlayerMinimize" class="community-player-minimize" title="Minimizar reprodutor" aria-label="Minimizar reprodutor"><span class="material-icons">expand_more</span></button>
         <button
             type="button"
             class="community-player-close"
