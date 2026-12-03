@@ -1864,3 +1864,14 @@ textarea:focus-visible {
 .admin-plan-item > strong {
     white-space: nowrap;
 }
+
+
+/* Gestão de subscrições */
+#view-subscriptions .table-wrap { overflow-x: auto; }
+#view-subscriptions .table-actions { display: flex; justify-content: flex-end; gap: 6px; }
+#view-subscriptions .badge.status-active { color: #22c55e; }
+#view-subscriptions .badge.status-cancelled { color: #ef4444; }
+#view-subscriptions .badge.status-pending { color: #f59e0b; }
+@media (max-width: 680px) {
+    #view-subscriptions table { min-width: 760px; }
+}
