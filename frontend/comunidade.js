@@ -12,6 +12,8 @@
   let currentIndex = -1;
   let likedIds = new Set();
   let audio = null;
+  let repeatAll = false;
+  let repeatOne = false;
   let toastTimer = null;
   let selectedCategory = "todos";
 
@@ -108,6 +110,7 @@
     if (empty) empty.style.display = "none";
     const frag = document.createDocumentFragment(); filtered.forEach(s => frag.appendChild(createCard(s))); container.appendChild(frag);
     queue = filtered;
+    renderQueuePanel();
   }
 
   async function loadLikeState() {
@@ -267,6 +270,7 @@
     if (!audio) return;
     $("communityPlayerTitle").textContent = titleOf(song); $("communityPlayerArtist").textContent = artistOf(song);
     const cover = $("communityPlayerCover"); if (cover) { const c = coverURL(song); cover.innerHTML = c ? `<img src="${escapeHTML(c)}" alt="">` : '<span class="material-icons">music_note</span>'; }
+    renderQueuePanel();
     audio.src = url; audio.load(); $("communityPlayer")?.classList.add("active");
     audio.play().then(syncPlayButtons).catch(e => { console.error(e); notify("O navegador não conseguiu reproduzir esta música.", "error"); });
   }
@@ -275,6 +279,22 @@
   function playRelative(step) { if (!queue.length || currentIndex < 0) return; const next = currentIndex + step; if (next < 0 || next >= queue.length) return; playSong(queue[next], queue); }
   function closePlayer() { if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); } $("communityPlayer")?.classList.remove("active"); syncPlayButtons(); }
 
+  function renderQueuePanel() {
+    const list = $("communityQueueList");
+    if (!list) return;
+    list.innerHTML = queue.map((song, index) => `
+      <button type="button" class="community-queue-item ${index === currentIndex ? "current" : ""}" data-queue-index="${index}">
+        <span class="material-icons">${index === currentIndex ? "graphic_eq" : "music_note"}</span>
+        <span>${escapeHTML(titleOf(song))}</span><small>${escapeHTML(artistOf(song))}</small>
+      </button>`).join("") || '<p class="community-queue-empty">A playlist está vazia.</p>';
+  }
+  function setRepeatMode(mode) {
+    repeatAll = mode === "all" ? !repeatAll : false;
+    repeatOne = mode === "one" ? !repeatOne : false;
+    const all = $("communityRepeatAll"), one = $("communityRepeatOne");
+    all?.classList.toggle("active", repeatAll); one?.classList.toggle("active", repeatOne);
+    all?.setAttribute("aria-pressed", String(repeatAll)); one?.setAttribute("aria-pressed", String(repeatOne));
+  }
   function installPlayerControls() {
     const player = $("communityPlayer"), audioEl = $("communityAudio"); if (!player || !audioEl) return;
     audio = audioEl; audio.controls = false;
@@ -288,8 +308,12 @@
           <button type="button" id="communityTogglePlay" class="main-play" title="Play/Pause"><span class="material-icons">play_arrow</span></button>
           <button type="button" id="communityForward10" title="Avançar 10 segundos"><span class="material-icons">forward_10</span></button>
           <button type="button" id="communityNext" title="Próxima música"><span class="material-icons">skip_next</span></button>
+          <button type="button" id="communityRepeatAll" title="Repetir todas" aria-pressed="false"><span class="material-icons">repeat</span></button>
+          <button type="button" id="communityRepeatOne" title="Repetir música actual" aria-pressed="false"><span class="material-icons">repeat_one</span></button>
+          <button type="button" id="communityQueueToggle" title="Ver playlist" aria-expanded="false"><span class="material-icons">queue_music</span></button>
         </div>
-        <div class="community-player-timeline"><span id="communityCurrentTime">0:00</span><input id="communitySeek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Posição da música"><span id="communityDuration">0:00</span></div>`;
+        <div class="community-player-timeline"><span id="communityCurrentTime">0:00</span><input id="communitySeek" type="range" min="0" max="100" value="0" step="0.1" aria-label="Posição da música"><span id="communityDuration">0:00</span></div>
+        <div id="communityQueueList" class="community-queue-list" hidden></div>`;
       audioEl.insertAdjacentElement("afterend", controls);
     }
     $("communityPrevious")?.addEventListener("click", () => playRelative(-1));
@@ -297,10 +321,31 @@
     $("communityBack10")?.addEventListener("click", () => skip(-10));
     $("communityForward10")?.addEventListener("click", () => skip(10));
     $("communityTogglePlay")?.addEventListener("click", togglePlayback);
+    $("communityRepeatAll")?.addEventListener("click", () => setRepeatMode("all"));
+    $("communityRepeatOne")?.addEventListener("click", () => setRepeatMode("one"));
+    $("communityQueueToggle")?.addEventListener("click", () => {
+      const list = $("communityQueueList"), btn = $("communityQueueToggle");
+      if (!list) return;
+      list.hidden = !list.hidden; btn?.setAttribute("aria-expanded", String(!list.hidden)); renderQueuePanel();
+    });
+    $("communityQueueList")?.addEventListener("click", event => {
+      const item = event.target.closest("[data-queue-index]");
+      if (item) playSong(queue[Number(item.dataset.queueIndex)], queue);
+    });
+    $("communityPlayerMinimize")?.addEventListener("click", () => {
+      const minimized = player.classList.toggle("minimized"), btn = $("communityPlayerMinimize");
+      if (btn) { btn.title = minimized ? "Maximizar reprodutor" : "Minimizar reprodutor"; btn.setAttribute("aria-label", btn.title); btn.innerHTML = `<span class="material-icons">${minimized ? "expand_less" : "expand_more"}</span>`; }
+    });
     $("communitySeek")?.addEventListener("input", e => { if (audio?.duration) audio.currentTime = audio.duration * Number(e.target.value) / 100; });
     audio.addEventListener("timeupdate", updateProgress); audio.addEventListener("loadedmetadata", updateProgress);
     audio.addEventListener("play", syncPlayButtons); audio.addEventListener("pause", syncPlayButtons);
-    audio.addEventListener("ended", () => { if (currentIndex < queue.length - 1) playRelative(1); else syncPlayButtons(); });
+    audio.addEventListener("ended", () => {
+      if (repeatOne) { audio.currentTime = 0; audio.play().catch(syncPlayButtons); }
+      else if (currentIndex < queue.length - 1) playRelative(1);
+      else if (repeatAll && queue.length) playSong(queue[0], queue);
+      else syncPlayButtons();
+    });
+    renderQueuePanel();
   }
 
   function initCategories() {
