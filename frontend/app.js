@@ -470,7 +470,7 @@ function showPage(page) {
             break;
 
         case "comunidade":
-            loadCommunitySongs();
+            // A comunidade permanece num iframe carregado; não reiniciar o player.
             break;
 
         case "historico":
