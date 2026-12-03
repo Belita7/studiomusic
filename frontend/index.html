@@ -102,12 +102,10 @@
                 <span>Histórico</span>
             </button>
 
-            <div class="community-actions">
-                <a href="comunidade.html" class="btn btn-outline">
-                    <span class="material-icons">groups</span>
-                    Comunidade
-                </a>
-            </div>
+            <button type="button" class="nav-item" data-page="comunidade"
+                onclick="showPage('comunidade'); closeSidebar();">
+                <span class="material-icons">groups</span><span>Comunidade</span>
+            </button>
 
             <button type="button" class="nav-item" data-page="pagamentos" onclick="showPage('pagamentos'); closeSidebar();">
                 <span class="material-icons">payments</span>
@@ -591,6 +589,14 @@
                     class="songs-list">
                 </div>
             <!--</section>-->
+            <!-- Comunidade mantida carregada para preservar o áudio ao mudar de secção. -->
+            <section id="page-comunidade" class="page">
+                <div class="page-header"><div><h1>Comunidade</h1><p>Descubra e reproduza músicas partilhadas.</p></div></div>
+                <iframe id="communityAppFrame" class="community-embed-frame"
+                    src="comunidade.html?embedded=1" title="Comunidade StudioMusic.AI"
+                    loading="eager" allow="autoplay"></iframe>
+            </section>
+
             <!-- =================================================
                  PÁGINA: FAVORITOS
             ================================================== -->
