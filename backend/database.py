@@ -2925,6 +2925,9 @@ def confirm_payment_and_activate_subscription(
         activate_payment_credits(
             connection, payment_id, subscription_id, start, expires_at, now_text
         )
+        qualify_referral_for_paid_subscription(
+            connection, int(payment["user_id"]), int(payment_id)
+        )
 
         return {
             "payment_id": payment_id,
