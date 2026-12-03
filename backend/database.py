@@ -249,6 +249,17 @@ def init_database():
             processing_status TEXT NOT NULL DEFAULT 'received', payload_json TEXT NOT NULL,
             received_at TEXT NOT NULL, processed_at TEXT, error_message TEXT)""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_paddle_events_status ON paddle_webhook_events(processing_status)")
+        cur.execute("""CREATE TABLE IF NOT EXISTS subscription_admin_actions (
+            id BIGSERIAL PRIMARY KEY,
+            subscription_id BIGINT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            admin_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            action TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            provider_response_json TEXT,
+            created_at TEXT NOT NULL
+        )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_subscription_admin_actions_subscription ON subscription_admin_actions(subscription_id, created_at DESC)")
         cur.execute("""CREATE TABLE IF NOT EXISTS bitpay_webhook_events (
             event_id TEXT PRIMARY KEY, event_type TEXT, status TEXT NOT NULL DEFAULT 'processing',
             received_at TEXT NOT NULL, processed_at TEXT)""")
