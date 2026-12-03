@@ -262,17 +262,25 @@
     const main = $("communityTogglePlay"); if (main) main.innerHTML = `<span class="material-icons">${playing ? "pause" : "play_arrow"}</span>`;
   }
   function playSong(song, list = queue) {
-    const id = songId(song); const sourceList = Array.isArray(list) && list.length ? list : songs;
-    queue = sourceList; currentIndex = queue.findIndex(s => songId(s) === id);
-    if (currentIndex < 0) { queue = songs; currentIndex = queue.findIndex(s => songId(s) === id); }
-    const url = audioURL(song); if (!url) { notify("O endereço do áudio não está disponível.", "error"); return; }
-    if (!audio) audio = $("communityAudio");
-    if (!audio) return;
-    $("communityPlayerTitle").textContent = titleOf(song); $("communityPlayerArtist").textContent = artistOf(song);
-    const cover = $("communityPlayerCover"); if (cover) { const c = coverURL(song); cover.innerHTML = c ? `<img src="${escapeHTML(c)}" alt="">` : '<span class="material-icons">music_note</span>'; }
-    renderQueuePanel();
-    audio.src = url; audio.load(); $("communityPlayer")?.classList.add("active");
-    audio.play().then(syncPlayButtons).catch(e => { console.error(e); notify("O navegador não conseguiu reproduzir esta música.", "error"); });
+    const id = songId(song);
+    const sourceList = Array.isArray(list) && list.length ? list : songs;
+    const playable = sourceList.filter(item => !!audioURL(item));
+    if (!audioURL(song)) { notify("O endereço do áudio não está disponível.", "error"); return; }
+    // O player autónomo vive numa janela independente: a navegação no site
+    // não destrói o elemento de áudio nem interrompe a playlist.
+    const playerUrl = new URL("community-player.html", window.location.href);
+    playerUrl.searchParams.set("track", String(id));
+    playerUrl.searchParams.set("queue", playable.map(songId).join(","));
+    const popup = window.open(playerUrl.href, "StudioMusicCommunityPlayer", "popup=yes,width=440,height=760,resizable=yes,scrollbars=yes");
+    if (!popup) {
+      notify("Permite a abertura de pop-ups para usar o player autónomo.", "error");
+      return;
+    }
+    if (audio && !audio.paused) audio.pause();
+    $("communityPlayer")?.classList.add("active");
+    $("communityPlayerTitle").textContent = titleOf(song);
+    $("communityPlayerArtist").textContent = artistOf(song);
+    notify("Player autónomo aberto. A música continuará a tocar ao navegar no StudioMusic.AI.", "success");
   }
   function togglePlayback() { if (!audio || !audio.src) { if (queue.length) playSong(queue[0], queue); return; } if (audio.paused) audio.play().catch(() => notify("Não foi possível continuar a reprodução.", "error")); else audio.pause(); syncPlayButtons(); }
   function skip(seconds) { if (audio && Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + seconds)); }
@@ -297,11 +305,26 @@
       </button>`).join("") || '<p class="community-queue-empty">A playlist está vazia.</p>';
   }
   function setRepeatMode(mode) {
-    repeatAll = mode === "all" ? !repeatAll : false;
-    repeatOne = mode === "one" ? !repeatOne : false;
+    if (mode === "all") {
+      repeatAll = !repeatAll;
+      repeatOne = false;
+    } else {
+      repeatOne = !repeatOne;
+      repeatAll = false;
+    }
     const all = $("communityRepeatAll"), one = $("communityRepeatOne");
-    all?.classList.toggle("active", repeatAll); one?.classList.toggle("active", repeatOne);
-    all?.setAttribute("aria-pressed", String(repeatAll)); one?.setAttribute("aria-pressed", String(repeatOne));
+    if (all) {
+      all.classList.toggle("active", repeatAll);
+      all.hidden = repeatOne;
+      all.setAttribute("aria-pressed", String(repeatAll));
+      all.title = repeatAll ? "Desactivar repetição de todas" : "Repetir todas";
+    }
+    if (one) {
+      one.classList.toggle("active", repeatOne);
+      one.hidden = repeatAll;
+      one.setAttribute("aria-pressed", String(repeatOne));
+      one.title = repeatOne ? "Desactivar repetição da música actual" : "Repetir música actual";
+    }
   }
   function installPlayerControls() {
     const player = $("communityPlayer"), audioEl = $("communityAudio"); if (!player || !audioEl) return;
@@ -353,6 +376,7 @@
       else if (repeatAll && queue.length) playSong(queue[0], queue);
       else syncPlayButtons();
     });
+    setRepeatMode("reset");
     renderQueuePanel();
   }
 
