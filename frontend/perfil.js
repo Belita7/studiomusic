@@ -880,28 +880,66 @@ function renderCreditSummary(summary) {
         `<div class="credit-lots">${lotRows}</div>`;
 }
 
+let profileSubscriptionResponse = null;
+
 async function loadProfileSubscription() {
     try {
-        const response = await apiRequest(PROFILE_ENDPOINTS.subscription, { method: "GET" });
-        const subscription = response?.subscription;
-        const plan = subscription?.plan || response?.default_plan || {};
-        const data = subscription || {
-            plan_name: plan.name || "Plano Gratuito",
-            description: plan.description || "Plano gratuito por defeito.",
-            status: "active",
-            max_duration_seconds: plan.max_song_duration,
-            songs_limit: plan.monthly_song_limit,
-            songs_used: 0,
-            payment_status: "—",
-            notice: response?.has_subscription ? "" : "Estás no plano gratuito por defeito."
+        // Uma única consulta fornece assinatura, plano e créditos.
+        profileSubscriptionResponse = await apiRequest(
+            PROFILE_ENDPOINTS.subscription,
+            { method: "GET" }
+        );
+
+        const response = profileSubscriptionResponse || {};
+        const subscription = response.subscription || null;
+        const plan = subscription || response.default_plan || {};
+
+        const credits = response.credits || {};
+        const lots = Array.isArray(credits.lots) ? credits.lots : [];
+        const relevantLots = subscription
+            ? lots.filter(lot =>
+                String(lot.subscription_id ?? "") === String(subscription.id ?? "")
+            )
+            : lots.filter(lot => lot.subscription_id == null);
+
+        const creditsGranted = relevantLots.reduce(
+            (sum, lot) => sum + Number(lot.credits_total || 0), 0
+        );
+        const creditsRemaining = relevantLots.reduce(
+            (sum, lot) => sum + Number(lot.credits_remaining || 0), 0
+        );
+        const hasCreditUsageData = relevantLots.length > 0;
+
+        const limit = Number(
+            plan.monthly_song_limit ?? plan.songs_limit ?? 0
+        );
+        const remaining = hasCreditUsageData
+            ? creditsRemaining
+            : Number(credits.total_credits ?? response.total_credits ?? 0);
+        const used = hasCreditUsageData
+            ? Math.max(0, creditsGranted - creditsRemaining)
+            : (limit > 0 ? Math.max(0, limit - remaining) : 0);
+
+        const data = {
+            ...plan,
+            plan_name: plan.plan_name || plan.name || "Plano Gratuito",
+            description: plan.description || (
+                subscription ? "Plano activo da tua conta." : "Estás a utilizar o plano gratuito."
+            ),
+            status: subscription?.status || "active",
+            max_duration_seconds: plan.max_song_duration ?? plan.max_duration_seconds,
+            songs_limit: limit || undefined,
+            songs_used: hasCreditUsageData ? used : (limit > 0 ? used : undefined),
+            starts_at: subscription?.starts_at || subscription?.created_at,
+            expires_at: subscription?.expires_at,
+            payment_status: subscription?.payment_status || "Não aplicável",
+            renewal_date: subscription?.next_billing_at || subscription?.expires_at,
+            notice: subscription
+                ? "Dados da assinatura carregados directamente da tua conta."
+                : "A tua conta está no plano gratuito. Escolhe um plano pago em Gerir planos e pagamentos."
         };
-        renderSubscription({
-            ...data,
-            plan_name: data.plan_name || data.plan?.name || plan.name,
-            description: data.description || data.plan_description || plan.description,
-            max_duration_seconds: data.max_duration_seconds ?? plan.max_song_duration,
-            songs_limit: data.songs_limit ?? plan.monthly_song_limit
-        });
+
+        renderSubscription(data);
     } catch (error) {
         console.error("Erro ao carregar assinatura:", error.message);
         showSubscriptionUnavailable();
@@ -910,10 +948,11 @@ async function loadProfileSubscription() {
 
 async function loadProfileCredits() {
     try {
-        const response = await apiRequest(PROFILE_ENDPOINTS.subscription, { method: "GET" });
-        const summary = response && response.credits ? response.credits : {
-            total_credits: response && response.total_credits !== undefined ? response.total_credits : 0,
-            active_lots: response && response.active_credit_lots !== undefined ? response.active_credit_lots : 0,
+        const response = profileSubscriptionResponse ||
+            await apiRequest(PROFILE_ENDPOINTS.subscription, { method: "GET" });
+        const summary = response?.credits || {
+            total_credits: response?.total_credits ?? 0,
+            active_lots: response?.active_credit_lots ?? 0,
             lots: []
         };
         renderCreditSummary(summary);
