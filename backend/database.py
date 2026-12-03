@@ -47,7 +47,7 @@ class CompatCursor:
         m = re.match(r"\s*INSERT\s+INTO\s+([a-zA-Z_][\w]*)", sql, re.I)
         if m and not re.search(r"\bRETURNING\b", sql, re.I):
             table = m.group(1).lower()
-            if table not in {"community_likes", "user_follows", "payment_webhook_events", "paddle_webhook_events", "bitpay_webhook_events", "schema_migrations", "password_reset_tokens"}:
+            if table not in {"community_likes", "user_follows", "payment_webhook_events", "paddle_webhook_events", "bitpay_webhook_events", "schema_migrations", "password_reset_tokens", "referral_codes"}:
                 sql = sql.rstrip().rstrip(';') + " RETURNING id"
         self._cursor.execute(sql, params or ())
         self.rowcount = self._cursor.rowcount
@@ -768,6 +768,8 @@ def qualify_referral_for_paid_subscription(connection, invitee_id: int, payment_
         """, (int(payment_id), now, int(referral["id"])))
 
     inviter_id = int(referral["inviter_id"])
+    # Serializar conversões do mesmo convidador para não perder marcos em pagamentos simultâneos.
+    connection.execute("SELECT id FROM users WHERE id = ? FOR UPDATE", (inviter_id,))
     qualified = connection.execute("""
         SELECT COUNT(*) AS total
         FROM user_referrals
