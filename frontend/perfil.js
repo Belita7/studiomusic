@@ -963,45 +963,32 @@ async function loadProfileCredits() {
 }
 
 function showSubscriptionUnavailable() {
+    // A ausência de uma assinatura paga significa que o plano padrão é Gratuito.
+    setText(profileElements.subscriptionPlanName, "Gratuito");
+    setText(
+        profileElements.subscriptionDescription,
+        "Plano gratuito por defeito. Podes consultar os planos disponíveis em Gerir planos e pagamentos."
+    );
+    setText(profileElements.subscriptionStatus, "Gratuito");
+    setText(profileElements.subscriptionDuration, "—");
+    setText(profileElements.subscriptionSongsUsed, "—");
+    setText(profileElements.subscriptionStartDate, "—");
+    setText(profileElements.subscriptionEndDate, "—");
+    setText(profileElements.subscriptionPaymentStatus, "Sem pagamento");
+    setText(profileElements.subscriptionRenewalDate, "—");
+    setText(
+        profileElements.subscriptionUsageText,
+        "Plano gratuito — utiliza os créditos de teste disponíveis na tua conta."
+    );
 
-setText(
-    profileElements.subscriptionPlanName,
-    "Plano não verificado"
-);
+    if (profileElements.subscriptionProgressBar) {
+        profileElements.subscriptionProgressBar.style.width = "0%";
+    }
 
-setText(
-    profileElements.subscriptionDescription,
-    "Aguardando ligação aos dados reais da assinatura."
-);
-
-setText(
-    profileElements.subscriptionStatus,
-    "Não verificado"
-);
-
-setText(profileElements.subscriptionDuration, "—");
-setText(profileElements.subscriptionSongsUsed, "—");
-setText(profileElements.subscriptionStartDate, "—");
-setText(profileElements.subscriptionEndDate, "—");
-setText(profileElements.subscriptionPaymentStatus, "—");
-setText(profileElements.subscriptionRenewalDate, "—");
-
-setText(
-    profileElements.subscriptionUsageText,
-    "Dados indisponíveis"
-);
-
-if (profileElements.subscriptionProgressBar) {
-    profileElements.subscriptionProgressBar.style.width = "0%";
-}
-
-setText(
-    profileElements.subscriptionNotice,
-    "A assinatura ainda não está ligada a uma rota confirmada " +
-    "do backend. Esta mensagem não significa que o pagamento " +
-    "ou a assinatura estejam inativos."
-);
-
+    setText(
+        profileElements.subscriptionNotice,
+        "Ainda não tens um plano pago activo. O teu plano actual é Gratuito."
+    );
 }
 
 /*
