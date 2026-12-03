@@ -2623,10 +2623,8 @@ def add_music_history(
         user
     )
 
-    if song.get(
-        "status"
-    ) != "completed":
-
+    song_status = str(song.get("status") or "").strip().lower()
+    if song_status not in {"completed", "complete", "succeeded", "success"}:
         raise HTTPException(
             status_code=400,
             detail="A música ainda não está disponível."
