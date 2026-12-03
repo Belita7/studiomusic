@@ -276,7 +276,15 @@
   }
   function togglePlayback() { if (!audio || !audio.src) { if (queue.length) playSong(queue[0], queue); return; } if (audio.paused) audio.play().catch(() => notify("Não foi possível continuar a reprodução.", "error")); else audio.pause(); syncPlayButtons(); }
   function skip(seconds) { if (audio && Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + seconds)); }
-  function playRelative(step) { if (!queue.length || currentIndex < 0) return; const next = currentIndex + step; if (next < 0 || next >= queue.length) return; playSong(queue[next], queue); }
+  function playRelative(step) {
+    if (!queue.length || currentIndex < 0) return;
+    let next = currentIndex + step;
+    if (next < 0 || next >= queue.length) {
+      if (!repeatAll) return;
+      next = next < 0 ? queue.length - 1 : 0;
+    }
+    playSong(queue[next], queue);
+  }
   function closePlayer() { if (audio) { audio.pause(); audio.removeAttribute("src"); audio.load(); } $("communityPlayer")?.classList.remove("active"); syncPlayButtons(); }
 
   function renderQueuePanel() {
