@@ -623,13 +623,13 @@ try {
 
     renderUserStatistics(user);
 
-    await loadProfileStatistics();
-
-    await loadProfileSubscription();
-    await loadProfileCredits();
-
-    // Carregar as publicações reais do utilizador.
-    await loadProfileCommunity();
+    setAPIStatus("online", "Servidor ligado");
+    await Promise.allSettled([
+        loadProfileStatistics(),
+        loadProfileSubscription(),
+        loadProfileCredits(),
+        loadProfileCommunity()
+    ]);
     
 } catch (error) {
 
@@ -646,6 +646,7 @@ try {
     );
 
     showMessage(error.message, "error");
+    setAPIStatus("offline", "Servidor indisponível");
 
     if (
         error.message.toLowerCase().includes("sessão expirou") ||
@@ -2211,7 +2212,7 @@ function changeAvatar() {
     const input = document.createElement("input");
 
     input.type = "file";
-    input.accept = "image/jpeg,image/png,image/webp";
+    input.accept = "image/*";
 
     input.addEventListener("change", async () => {
 
@@ -2221,15 +2222,22 @@ function changeAvatar() {
             return;
         }
 
-        const maxSize = 5 * 1024 * 1024;
+        const maxSize = 4 * 1024 * 1024;
+        const extension = (file.name.split(".").pop() || "").toLowerCase();
+        const supportedExtensions = new Set([
+            "jpg", "jpeg", "png", "webp", "gif", "bmp",
+            "tif", "tiff", "avif", "heic", "heif", "ico"
+        ]);
+        const mimeType = (file.type || "").toLowerCase();
+        const isImage = mimeType.startsWith("image/");
 
         if (file.size > maxSize) {
-            alert("A fotografia não pode ultrapassar 5 MB.");
+            alert("A fotografia não pode ultrapassar 4 MB.");
             return;
         }
-
-        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-            alert("Selecciona uma imagem JPG, PNG ou WEBP.");
+        if ((!isImage && !supportedExtensions.has(extension)) ||
+            mimeType === "image/svg+xml" || extension === "svg") {
+            alert("Selecciona um ficheiro de imagem válido. São aceites os formatos comuns de imagem, incluindo JPG, PNG, WEBP, GIF, BMP, TIFF, AVIF e HEIC.");
             return;
         }
 
@@ -2263,6 +2271,8 @@ function changeAvatar() {
                 ...currentProfile,
                 foto: response.foto
             };
+            const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
+            localStorage.setItem("user", JSON.stringify({ ...storedUser, foto: response.foto }));
 
             renderProfile(currentProfile);
 
