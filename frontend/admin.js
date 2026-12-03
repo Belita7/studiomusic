@@ -338,6 +338,7 @@ function showView(view) {
         payments: "Pagamentos",
         community: "Comunidade",
         statistics: "Estatísticas",
+        referrals: "Programa de convites",
         support: "Suporte"
     };
 
@@ -358,6 +359,34 @@ function showView(view) {
         top: 0,
         behavior: "auto"
     });
+}
+
+
+async function loadAdminReferrals() {
+    const table = $("adminReferralTable");
+    if (table) table.innerHTML = '<tr><td colspan="5">A carregar...</td></tr>';
+    try {
+        const data = await request("/api/admin/referrals");
+        set("adminReferralTotal", Number(data.total_invites || 0).toLocaleString("pt-PT"));
+        set("adminReferralQualified", Number(data.qualified_invites || 0).toLocaleString("pt-PT"));
+        set("adminReferralPending", Number(data.pending_invites || 0).toLocaleString("pt-PT"));
+        set("adminReferralRewards", Number(data.rewards_earned || 0).toLocaleString("pt-PT"));
+        const inviters = Array.isArray(data.top_inviters) ? data.top_inviters : [];
+        if (table) {
+            table.innerHTML = inviters.length ? inviters.map(item => `
+                <tr>
+                    <td>${esc(item.name || "Sem nome")}</td>
+                    <td>${esc(item.email || "—")}</td>
+                    <td>${Number(item.total_invites || 0)}</td>
+                    <td>${Number(item.qualified_invites || 0)}</td>
+                    <td>${Number(item.rewards_earned || 0)}</td>
+                </tr>
+            `).join("") : '<tr><td colspan="5">Ainda não existem convites registados.</td></tr>';
+        }
+    } catch (error) {
+        if (table) table.innerHTML = `<tr><td colspan="5">${esc(error.message)}</td></tr>`;
+        toast(error.message, true);
+    }
 }
 
 
@@ -1877,6 +1906,11 @@ async function init() {
 
     $("refreshBtn")?.addEventListener("click", () => {
         loadAll();
+    });
+    $("referralsRefresh")?.addEventListener("click", () => loadAdminReferrals());
+    document.addEventListener("click", event => {
+        const nav = event.target.closest("[data-view]");
+        if (nav?.dataset.view === "referrals") loadAdminReferrals();
     });
 
     $("logoutBtn")?.addEventListener("click", () => {
