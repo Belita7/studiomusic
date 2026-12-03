@@ -135,6 +135,11 @@
                 <span>Suporte</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="referrals">
+                <span class="material-icons-round">card_giftcard</span>
+                <span>Programa de convites</span>
+            </button>
+
             <button
                 type="button"
                 class="nav-item"
@@ -1047,6 +1052,31 @@
             <!-- =============================================
                  6. ESTATÍSTICAS
             ============================================== -->
+
+            <section class="view" id="view-referrals">
+                <div class="section-intro">
+                    <div>
+                        <h2>Programa de convites</h2>
+                        <p>Conversões em subscrições pagas e músicas promocionais atribuídas.</p>
+                    </div>
+                    <button class="btn btn-secondary" id="referralsRefresh">Actualizar</button>
+                </div>
+                <div class="stats-grid compact-stats">
+                    <article class="stat-card"><div class="stat-top"><span>Convites registados</span></div><div class="stat-number" id="adminReferralTotal">0</div></article>
+                    <article class="stat-card"><div class="stat-top"><span>Subscrições confirmadas</span></div><div class="stat-number" id="adminReferralQualified">0</div></article>
+                    <article class="stat-card"><div class="stat-top"><span>A aguardar pagamento</span></div><div class="stat-number" id="adminReferralPending">0</div></article>
+                    <article class="stat-card"><div class="stat-top"><span>Músicas recompensadas</span></div><div class="stat-number" id="adminReferralRewards">0</div></article>
+                </div>
+                <section class="panel">
+                    <div class="panel-heading"><h3>Utilizadores que mais convidaram</h3></div>
+                    <div class="table-wrap">
+                        <table class="admin-table">
+                            <thead><tr><th>Utilizador</th><th>E-mail</th><th>Convites</th><th>Subscrições</th><th>Recompensas</th></tr></thead>
+                            <tbody id="adminReferralTable"><tr><td colspan="5">Carrega para consultar os dados.</td></tr></tbody>
+                        </table>
+                    </div>
+                </section>
+            </section>
 
             <section class="view" id="view-statistics">
 
