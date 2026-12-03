@@ -406,11 +406,16 @@
                     <label for="referralInviteLink">O teu link exclusivo</label>
                     <div class="referral-link-row">
                         <input id="referralInviteLink" type="text" readonly value="A carregar link..." aria-label="Link exclusivo de convite">
-                        <button type="button" id="copyReferralLink" class="btn btn-primary">Copiar</button>
+                        <button type="button" id="copyReferralLink" class="btn btn-primary">Copiar convite completo</button>
                     </div>
-                    <button type="button" id="shareReferralWhatsApp" class="btn btn-secondary">
-                        <span class="material-icons">share</span> Partilhar pelo WhatsApp
-                    </button>
+                    <div class="referral-share-actions">
+                        <button type="button" id="shareReferralWhatsApp" class="btn btn-secondary">
+                            <span class="material-icons">chat</span> Partilhar pelo WhatsApp
+                        </button>
+                        <button type="button" id="shareReferralOther" class="btn btn-secondary">
+                            <span class="material-icons">ios_share</span> Outras redes sociais
+                        </button>
+                    </div>
                     <p id="referralStatusMessage" class="referral-status-message" aria-live="polite"></p>
                 </div>
                 <div class="referral-stats-grid">
