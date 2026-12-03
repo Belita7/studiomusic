@@ -305,10 +305,13 @@
       </button>`).join("") || '<p class="community-queue-empty">A playlist está vazia.</p>';
   }
   function setRepeatMode(mode) {
-    if (mode === "all") {
+    if (mode === "reset") {
+      repeatAll = false;
+      repeatOne = false;
+    } else if (mode === "all") {
       repeatAll = !repeatAll;
       repeatOne = false;
-    } else {
+    } else if (mode === "one") {
       repeatOne = !repeatOne;
       repeatAll = false;
     }
@@ -326,6 +329,7 @@
       one.title = repeatOne ? "Desactivar repetição da música actual" : "Repetir música actual";
     }
   }
+
   function installPlayerControls() {
     const player = $("communityPlayer"), audioEl = $("communityAudio"); if (!player || !audioEl) return;
     audio = audioEl; audio.controls = false;
