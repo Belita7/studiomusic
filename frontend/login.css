@@ -109,6 +109,38 @@ input {
 }
 
 
+/* LOGÓTIPO OFICIAL — dimensão controlada e proporção preservada */
+.login-brand > .brand-logo {
+    display: block;
+    position: relative;
+    z-index: 3;
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto 28px;
+    line-height: 0;
+}
+
+.login-brand .login-brand-logo {
+    display: block;
+    width: 100%;
+    max-width: 520px;
+    height: auto;
+    object-fit: contain;
+}
+
+.mobile-logo .brand-logo {
+    display: inline-block;
+    width: min(100%, 360px);
+    line-height: 0;
+}
+
+.mobile-logo .login-brand-logo {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+}
+
 /* =========================================================
    PAINEL ESQUERDO
    ========================================================= */
