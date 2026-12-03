@@ -3458,6 +3458,142 @@ def admin_users(
     return get_all_users()
 
 
+@app.get("/api/admin/subscriptions")
+def admin_subscriptions(admin=Depends(require_admin)):
+    """Lista as subscrições para gestão administrativa."""
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT
+                s.id, s.user_id, u.name AS user_name, u.email AS user_email,
+                s.plan_id, p.name AS plan_name, p.code AS plan_code,
+                s.status, s.starts_at, s.expires_at, s.auto_renew,
+                s.billing_provider, s.provider_subscription_id,
+                s.provider_customer_id, s.next_billing_at,
+                s.cancel_at_period_end, s.created_at, s.updated_at
+            FROM subscriptions AS s
+            INNER JOIN users AS u ON u.id = s.user_id
+            INNER JOIN plans AS p ON p.id = s.plan_id
+            ORDER BY s.created_at DESC, s.id DESC
+        """).fetchall()
+    return {"success": True, "subscriptions": [dict(row) for row in rows]}
+
+
+@app.get("/api/admin/subscriptions/{subscription_id}/history")
+def admin_subscription_history(subscription_id: int, admin=Depends(require_admin)):
+    with get_connection() as connection:
+        exists = connection.execute(
+            "SELECT id FROM subscriptions WHERE id = ?", (subscription_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Subscrição não encontrada.")
+        rows = connection.execute("""
+            SELECT a.id, a.action, a.reason, a.created_at,
+                   u.name AS admin_name, u.email AS admin_email
+            FROM subscription_admin_actions AS a
+            LEFT JOIN users AS u ON u.id = a.admin_id
+            WHERE a.subscription_id = ?
+            ORDER BY a.created_at DESC, a.id DESC
+        """, (subscription_id,)).fetchall()
+    return {"success": True, "history": [dict(row) for row in rows]}
+
+
+@app.post("/api/admin/subscriptions/{subscription_id}/cancel")
+def admin_cancel_subscription(
+    subscription_id: int,
+    data: dict,
+    admin=Depends(require_admin)
+):
+    mode = str(data.get("mode") or "").strip().lower()
+    reason = str(data.get("reason") or "").strip()
+    if mode not in {"immediate", "period_end"}:
+        raise HTTPException(status_code=400, detail="Tipo de cancelamento inválido.")
+    if len(reason) < 8 or len(reason) > 500:
+        raise HTTPException(status_code=400, detail="Indica um motivo entre 8 e 500 caracteres.")
+
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        subscription = connection.execute("""
+            SELECT * FROM subscriptions WHERE id = ? FOR UPDATE
+        """, (subscription_id,)).fetchone()
+        if not subscription:
+            raise HTTPException(status_code=404, detail="Subscrição não encontrada.")
+        if str(subscription["status"] or "").lower() != "active":
+            raise HTTPException(status_code=409, detail="Só é possível cancelar uma subscrição activa.")
+        if mode == "period_end" and subscription.get("cancel_at_period_end"):
+            raise HTTPException(status_code=409, detail="O cancelamento no fim do período já está agendado.")
+
+        provider_response = None
+        provider_subscription_id = subscription.get("provider_subscription_id")
+        if provider_subscription_id:
+            if not PADDLE_API_KEY:
+                raise HTTPException(status_code=503, detail="PADDLE_API_KEY não está configurada; não foi alterada a subscrição.")
+            try:
+                response = requests.post(
+                    f"{PADDLE_API_BASE}/subscriptions/{provider_subscription_id}/cancel",
+                    headers={
+                        "Authorization": f"Bearer {PADDLE_API_KEY}",
+                        "Content-Type": "application/json"
+                    },
+                    json={"effective_from": "immediately" if mode == "immediate" else "next_billing_period"},
+                    timeout=20
+                )
+                if not response.ok:
+                    logger.error("Paddle recusou cancelamento da subscrição %s: HTTP %s - %s",
+                                 subscription_id, response.status_code, response.text[:1000])
+                    raise HTTPException(
+                        status_code=502,
+                        detail="O Paddle não confirmou o cancelamento. A subscrição local foi mantida sem alterações."
+                    )
+                try:
+                    provider_response = response.json()
+                except ValueError:
+                    provider_response = {"http_status": response.status_code}
+            except HTTPException:
+                raise
+            except requests.RequestException:
+                logger.exception("Falha de comunicação com Paddle ao cancelar subscrição %s.", subscription_id)
+                raise HTTPException(
+                    status_code=502,
+                    detail="Não foi possível confirmar o cancelamento no Paddle. A subscrição local foi mantida."
+                )
+
+        if mode == "immediate":
+            connection.execute("""
+                UPDATE subscriptions
+                SET status = 'cancelled', auto_renew = 0,
+                    cancel_at_period_end = 0, updated_at = ?
+                WHERE id = ?
+            """, (now, subscription_id))
+            action_name = "cancel_immediately"
+        else:
+            connection.execute("""
+                UPDATE subscriptions
+                SET auto_renew = 0, cancel_at_period_end = 1, updated_at = ?
+                WHERE id = ?
+            """, (now, subscription_id))
+            action_name = "cancel_at_period_end"
+
+        connection.execute("""
+            INSERT INTO subscription_admin_actions
+                (subscription_id, user_id, admin_id, action, reason, provider_response_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            subscription_id, subscription["user_id"], admin["id"],
+            action_name, reason,
+            json.dumps(provider_response, ensure_ascii=False) if provider_response is not None else None,
+            now
+        ))
+
+    return {
+        "success": True,
+        "subscription_id": subscription_id,
+        "status": "cancelled" if mode == "immediate" else "active",
+        "cancel_at_period_end": mode == "period_end",
+        "message": "Subscrição cancelada imediatamente." if mode == "immediate"
+                   else "Cancelamento agendado para o fim do período."
+    }
+
+
 @app.patch(
     "/api/admin/users/{user_id}/active"
 )
