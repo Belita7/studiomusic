@@ -392,6 +392,41 @@
 
         </section>
 
+        <!-- CONVIDAR AMIGOS -->
+        <section class="profile-section" id="convites">
+            <div class="section-heading">
+                <div>
+                    <h2>Convidar amigos</h2>
+                    <p>Convida quatro pessoas que subscrevam um plano pago e recebe uma música completa grátis no Mureka 7.6.</p>
+                </div>
+                <span class="material-icons section-heading-icon">group_add</span>
+            </div>
+            <div class="referral-card">
+                <div class="referral-link-box">
+                    <label for="referralInviteLink">O teu link exclusivo</label>
+                    <div class="referral-link-row">
+                        <input id="referralInviteLink" type="text" readonly value="A carregar link..." aria-label="Link exclusivo de convite">
+                        <button type="button" id="copyReferralLink" class="btn btn-primary">Copiar</button>
+                    </div>
+                    <button type="button" id="shareReferralWhatsApp" class="btn btn-secondary">
+                        <span class="material-icons">share</span> Partilhar pelo WhatsApp
+                    </button>
+                    <p id="referralStatusMessage" class="referral-status-message" aria-live="polite"></p>
+                </div>
+                <div class="referral-stats-grid">
+                    <div><small>Convidados</small><strong id="referralTotalInvites">0</strong></div>
+                    <div><small>Subscrições confirmadas</small><strong id="referralQualifiedInvites">0</strong></div>
+                    <div><small>Recompensas recebidas</small><strong id="referralRewardsEarned">0</strong></div>
+                </div>
+                <div class="referral-progress">
+                    <div><span>Progresso para a próxima música</span><strong id="referralProgressText">0 de 4</strong></div>
+                    <div class="referral-progress-track"><span id="referralProgressBar" style="width:0%"></span></div>
+                    <small id="referralRemainingText">Faltam 4 subscrições confirmadas.</small>
+                </div>
+                <p class="referral-terms">Só contam contas novas e distintas, depois de a primeira subscrição paga ser confirmada. Cada grupo de quatro dá uma música completa. As recompensas são geradas exclusivamente com Mureka 7.6.</p>
+            </div>
+        </section>
+
         <!-- COMUNIDADE -->
         <section class="profile-section" id="comunidade">
 
