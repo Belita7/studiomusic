@@ -3318,6 +3318,50 @@ def serve_audio(
 # FUTURO
 # ============================================================
 
+@app.get("/api/admin/referrals")
+def admin_referral_statistics(admin=Depends(require_admin)):
+    with get_connection() as connection:
+        totals = connection.execute("""
+            SELECT
+                COUNT(*) AS total_invites,
+                COUNT(*) FILTER (WHERE status = 'qualified') AS qualified_invites,
+                COUNT(*) FILTER (WHERE status = 'pending') AS pending_invites
+            FROM user_referrals
+        """).fetchone()
+        rewards = connection.execute("""
+            SELECT COUNT(*) AS total_rewards
+            FROM referral_reward_grants
+        """).fetchone()
+        top_inviters = connection.execute("""
+            SELECT
+                users.id AS user_id,
+                users.name,
+                users.email,
+                COUNT(DISTINCT user_referrals.id) AS total_invites,
+                COUNT(DISTINCT user_referrals.id) FILTER (
+                    WHERE user_referrals.status = 'qualified'
+                ) AS qualified_invites,
+                COUNT(DISTINCT referral_reward_grants.id) AS rewards_earned
+            FROM users
+            LEFT JOIN user_referrals
+                ON user_referrals.inviter_id = users.id
+            LEFT JOIN referral_reward_grants
+                ON referral_reward_grants.inviter_id = users.id
+            GROUP BY users.id, users.name, users.email
+            HAVING COUNT(user_referrals.id) > 0
+            ORDER BY qualified_invites DESC, rewards_earned DESC
+            LIMIT 100
+        """).fetchall()
+    return {
+        "success": True,
+        "total_invites": int(totals["total_invites"] or 0),
+        "qualified_invites": int(totals["qualified_invites"] or 0),
+        "pending_invites": int(totals["pending_invites"] or 0),
+        "rewards_earned": int(rewards["total_rewards"] or 0),
+        "top_inviters": [dict(row) for row in top_inviters]
+    }
+
+
 @app.get(
     "/api/admin/statistics"
 )
