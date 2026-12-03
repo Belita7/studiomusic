@@ -482,3 +482,21 @@
         .community-toast[data-type="error"] { border-color:#dc5656; }
         .community-toast[data-type="success"] { border-color:#ff6b00; }
         @media(max-width:768px) { .community-player { padding:10px 12px; gap:9px; } .community-player-cover { width:42px; height:42px; flex-basis:42px; } .community-player-controls { flex-basis:100%; order:4; } .community-player-info { min-width:0; } }
+
+
+/* Controlos avançados do reprodutor da comunidade */
+.community-player { z-index:1500; }
+.community-player.minimized { padding:8px 14px; min-height:64px; }
+.community-player.minimized .community-player-controls,
+.community-player.minimized #communityAudio { display:none !important; }
+.community-player.minimized .community-player-cover { width:38px; height:38px; flex-basis:38px; }
+.community-player-controls { gap:8px; }
+.community-player-buttons button.active { color:#ff8a45 !important; background:rgba(255,107,0,.16) !important; }
+.community-queue-list { width:100%; max-height:190px; overflow:auto; padding:6px; border:1px solid #343b49; border-radius:10px; background:#111722; }
+.community-queue-item { width:100%; display:grid; grid-template-columns:24px minmax(0,1fr) auto; gap:8px; align-items:center; padding:8px; border:0; border-radius:7px; background:transparent; color:#e5e7eb; text-align:left; cursor:pointer; }
+.community-queue-item:hover,.community-queue-item.current { background:rgba(255,107,0,.14); color:#ff9a52; }
+.community-queue-item span:nth-child(2) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.community-queue-item small { color:#9ca3af; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.community-queue-empty { padding:10px; color:#9ca3af; font-size:12px; }
+.community-player-minimize { border:0; background:transparent; color:#d1d5db; cursor:pointer; display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:8px; }
+.community-player-minimize:hover { background:#252b36; color:#ff8a45; }
