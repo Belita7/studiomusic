@@ -125,6 +125,10 @@ from database import (
     restore_user_credit,
     get_user_credit_balance,
     get_user_credit_summary,
+    get_or_create_referral_code,
+    get_referral_summary,
+    get_credit_lot_source,
+    qualify_referral_for_paid_subscription,
     update_payment_proof,
     get_user_profile_stats,
     get_statistics,
@@ -502,6 +506,8 @@ app.add_middleware(
 # ============================================================
 
 class RegisterRequest(BaseModel):
+
+    referral_code: Optional[str] = Field(default=None, max_length=32)
 
     name: str = Field(
         min_length=2,
@@ -1610,7 +1616,8 @@ def register(
         name=name,
         email=email,
         password_hash=password_hash,
-        grant_signup_reward=True
+        grant_signup_reward=True,
+        referral_code=data.referral_code
     )
 
     user = get_user_by_id(
@@ -2276,7 +2283,16 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         available = get_user_credit_balance(user["id"])
         raise HTTPException(status_code=402, detail=f"Créditos insuficientes. Saldo actual: {available}.")
 
-    song_prompt = prompt or lyrics or style or "Música instrumental StudioMusic.AI"
+    # Créditos ganhos por convites só podem gerar música completa em Mureka 7.6.
+    credit_source = get_credit_lot_source(credit_lot_id) if credit_lot_id is not None else None
+    referral_reward = credit_source == "referral"
+    if referral_reward:
+        model = "mureka-7.6"
+        if data.instrumental:
+            if credit_lot_id is not None:
+                restore_user_credit(credit_lot_id)
+            raise HTTPException(status_code=400, detail="A recompensa de convite é válida para uma música completa, não instrumental.")
+    song_prompt = prompt or lyrics or style or "Música completa StudioMusic.AI"
     try:
         song = create_song(
             title=title, prompt=song_prompt, model=model,
@@ -2319,6 +2335,8 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         generation_json = {
             "provider": "mureka", "mode": "generate",
             "submission": result, "credit_lot_id": credit_lot_id,
+            "credit_source": credit_source,
+            "referral_reward": referral_reward,
             "admin_unlimited_generation": admin_access,
             "reference_id": reference_id or None,
             "vocal_id": vocal_id or None
@@ -3972,6 +3990,14 @@ def p2p_payment_options(user=Depends(get_current_user)):
 # ============================================================
 # SUBSCRIÇÕES - PLANO ACTUAL DO UTILIZADOR
 # ============================================================
+@app.get("/api/referrals/me")
+def my_referrals(user=Depends(get_current_user)):
+    code = get_or_create_referral_code(int(user["id"]))
+    summary = get_referral_summary(int(user["id"]))
+    invite_url = f"{FRONTEND_ORIGIN}/register.html?ref={code}"
+    return {"success": True, "code": code, "invite_url": invite_url, **summary}
+
+
 @app.get("/api/subscriptions/me")
 def my_subscription(
     user=Depends(get_current_user)
