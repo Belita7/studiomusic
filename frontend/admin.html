@@ -88,6 +88,14 @@
             <button
                 type="button"
                 class="nav-item"
+                data-view="subscriptions">
+                <span class="material-icons-round">card_membership</span>
+                <span>Subscrições</span>
+            </button>
+
+            <button
+                type="button"
+                class="nav-item"
                 data-view="music">
 
                 <span class="material-icons-round">library_music</span>
@@ -661,6 +669,45 @@
             </section>
 
 
+
+            <!-- =============================================
+                 GESTÃO DE SUBSCRIÇÕES
+            ============================================== -->
+            <section class="view" id="view-subscriptions">
+                <div class="section-intro">
+                    <div>
+                        <h2>Gestão de subscrições</h2>
+                        <p>Consulte os planos activos, cancele imediatamente ou agende o cancelamento para o fim do período pago.</p>
+                    </div>
+                    <div class="section-badge">
+                        <span class="material-icons-round">card_membership</span>
+                        <span id="subscriptionsTotalLabel">0 subscrições</span>
+                    </div>
+                </div>
+                <section class="panel">
+                    <div class="toolbar">
+                        <div class="search-box">
+                            <span class="material-icons-round">search</span>
+                            <input id="subscriptionSearch" type="search" placeholder="Pesquisar utilizador, email ou plano..." autocomplete="off">
+                        </div>
+                        <select id="subscriptionStatusFilter" class="select-control">
+                            <option value="all">Todos os estados</option>
+                            <option value="active">Activas</option>
+                            <option value="cancelled">Canceladas</option>
+                            <option value="expired">Expiradas</option>
+                        </select>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr>
+                                <th>ID</th><th>Utilizador</th><th>Plano</th><th>Estado</th>
+                                <th>Validade</th><th>Fornecedor</th><th class="align-right">Acções</th>
+                            </tr></thead>
+                            <tbody id="subscriptionsTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </section>
 
             <!-- =============================================
                  3. PAINEL DE MÚSICAS
