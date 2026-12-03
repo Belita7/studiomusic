@@ -958,6 +958,7 @@ async function loadReferralProgram() {
     const message = document.getElementById("referralStatusMessage");
     const copyButton = document.getElementById("copyReferralLink");
     const shareButton = document.getElementById("shareReferralWhatsApp");
+    const otherShareButton = document.getElementById("shareReferralOther");
     if (!linkInput) return;
 
     const showStatus = (text, isError = false) => {
@@ -967,9 +968,47 @@ async function loadReferralProgram() {
         }
     };
 
+    const buildReferralMessage = (inviteUrl) => [
+        "🎵 A TUA MÚSICA. A TUA CRIATIVIDADE. O TEU ESTÚDIO! 🎵",
+        "",
+        "🌍 Já conheces o StudioMusic.AI?",
+        "",
+        "Agora podes criar as tuas próprias músicas com Inteligência Artificial! Transforma as tuas ideias em canções completas, experimenta diferentes ritmos, estilos e vozes e dá vida ao artista que existe dentro de ti.",
+        "",
+        "🔥 Kuduro, Semba, Kizomba, Rumba, Gospel, Afrobeat e muito mais!",
+        "",
+        "🎤 Não precisas de ser cantor nem produtor musical. Basta teres uma ideia e o StudioMusic.AI ajuda-te a transformá-la em música!",
+        "",
+        "🚀 Junta-te à nova geração da criação musical.",
+        "",
+        "👉 Entra através do meu convite:",
+        inviteUrl,
+        "",
+        "🎁 E há mais: ao aderires e subscreveres, também me ajudas a ganhar recompensas no programa de convites!",
+        "",
+        "StudioMusic.AI — A música começa com uma ideia. O futuro começa contigo! 🎶"
+    ].join("\n");
+
+    const copyText = async (text) => {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        const temporary = document.createElement("textarea");
+        temporary.value = text;
+        temporary.setAttribute("readonly", "");
+        temporary.style.position = "fixed";
+        temporary.style.opacity = "0";
+        document.body.appendChild(temporary);
+        temporary.select();
+        const copied = document.execCommand("copy");
+        temporary.remove();
+        if (!copied) throw new Error("Não foi possível copiar automaticamente.");
+    };
+
     try {
         const data = await apiRequest("/api/referrals/me", { method: "GET" });
-        const inviteUrl = String(data.invite_url || "");
+        const inviteUrl = String(data.invite_url || "").trim();
         linkInput.value = inviteUrl;
         if (total) total.textContent = formatNumber(data.total_invites || 0);
         if (qualified) qualified.textContent = formatNumber(data.qualified_invites || 0);
@@ -982,24 +1021,64 @@ async function loadReferralProgram() {
             ? "Falta 1 subscrição confirmada para receberes a próxima música."
             : "Faltam " + remaining + " subscrições confirmadas para a próxima música.";
 
+        const fullMessage = buildReferralMessage(inviteUrl);
+
         if (copyButton && !copyButton.dataset.bound) {
             copyButton.dataset.bound = "1";
             copyButton.addEventListener("click", async () => {
+                if (!linkInput.value) {
+                    showStatus("O teu link de convite ainda não está disponível.", true);
+                    return;
+                }
                 try {
-                    await navigator.clipboard.writeText(linkInput.value);
-                    showStatus("Link copiado. Partilha-o com os teus amigos.");
-                } catch {
+                    await copyText(buildReferralMessage(linkInput.value));
+                    showStatus("Texto publicitário completo e link copiados. Já podes partilhar!");
+                } catch (error) {
                     linkInput.focus();
                     linkInput.select();
-                    showStatus("Selecciona e copia o link manualmente.", true);
+                    showStatus("Não foi possível copiar automaticamente. Selecciona o link e copia manualmente.", true);
                 }
             });
         }
+
         if (shareButton && !shareButton.dataset.bound) {
             shareButton.dataset.bound = "1";
             shareButton.addEventListener("click", () => {
-                const text = "Junta-te ao StudioMusic.AI e cria as tuas próprias músicas: " + linkInput.value;
-                window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener");
+                if (!linkInput.value) {
+                    showStatus("O teu link de convite ainda não está disponível.", true);
+                    return;
+                }
+                const text = buildReferralMessage(linkInput.value);
+                window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener,noreferrer");
+            });
+        }
+
+        if (otherShareButton && !otherShareButton.dataset.bound) {
+            otherShareButton.dataset.bound = "1";
+            otherShareButton.addEventListener("click", async () => {
+                if (!linkInput.value) {
+                    showStatus("O teu link de convite ainda não está disponível.", true);
+                    return;
+                }
+                const text = buildReferralMessage(linkInput.value);
+                if (navigator.share) {
+                    try {
+                        await navigator.share({
+                            title: "Conhece o StudioMusic.AI",
+                            text
+                        });
+                        showStatus("Partilha preparada com sucesso.");
+                        return;
+                    } catch (error) {
+                        if (error && error.name === "AbortError") return;
+                    }
+                }
+                try {
+                    await copyText(text);
+                    showStatus("Texto completo copiado. Cola-o na rede social onde queres publicar.");
+                } catch {
+                    showStatus("Não foi possível copiar o texto automaticamente.", true);
+                }
             });
         }
     } catch (error) {
