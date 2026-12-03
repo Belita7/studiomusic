@@ -628,7 +628,8 @@ try {
         loadProfileStatistics(),
         loadProfileSubscription(),
         loadProfileCredits(),
-        loadProfileCommunity()
+        loadProfileCommunity(),
+        loadReferralProgram()
     ]);
     
 } catch (error) {
@@ -943,6 +944,67 @@ async function loadProfileSubscription() {
     } catch (error) {
         console.error("Erro ao carregar assinatura:", error.message);
         showSubscriptionUnavailable();
+    }
+}
+
+async function loadReferralProgram() {
+    const linkInput = document.getElementById("referralInviteLink");
+    const total = document.getElementById("referralTotalInvites");
+    const qualified = document.getElementById("referralQualifiedInvites");
+    const rewards = document.getElementById("referralRewardsEarned");
+    const progressText = document.getElementById("referralProgressText");
+    const progressBar = document.getElementById("referralProgressBar");
+    const remainingText = document.getElementById("referralRemainingText");
+    const message = document.getElementById("referralStatusMessage");
+    const copyButton = document.getElementById("copyReferralLink");
+    const shareButton = document.getElementById("shareReferralWhatsApp");
+    if (!linkInput) return;
+
+    const showStatus = (text, isError = false) => {
+        if (message) {
+            message.textContent = text;
+            message.classList.toggle("is-error", Boolean(isError));
+        }
+    };
+
+    try {
+        const data = await apiRequest("/api/referrals/me", { method: "GET" });
+        const inviteUrl = String(data.invite_url || "");
+        linkInput.value = inviteUrl;
+        if (total) total.textContent = formatNumber(data.total_invites || 0);
+        if (qualified) qualified.textContent = formatNumber(data.qualified_invites || 0);
+        if (rewards) rewards.textContent = formatNumber(data.rewards_earned || 0);
+        const progress = Math.max(0, Math.min(3, Number(data.progress_to_next_reward || 0)));
+        const remaining = Math.max(0, Number(data.invites_until_reward ?? (4 - progress)));
+        if (progressText) progressText.textContent = progress + " de 4";
+        if (progressBar) progressBar.style.width = (progress * 25) + "%";
+        if (remainingText) remainingText.textContent = remaining === 1
+            ? "Falta 1 subscrição confirmada para receberes a próxima música."
+            : "Faltam " + remaining + " subscrições confirmadas para a próxima música.";
+
+        if (copyButton && !copyButton.dataset.bound) {
+            copyButton.dataset.bound = "1";
+            copyButton.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(linkInput.value);
+                    showStatus("Link copiado. Partilha-o com os teus amigos.");
+                } catch {
+                    linkInput.focus();
+                    linkInput.select();
+                    showStatus("Selecciona e copia o link manualmente.", true);
+                }
+            });
+        }
+        if (shareButton && !shareButton.dataset.bound) {
+            shareButton.dataset.bound = "1";
+            shareButton.addEventListener("click", () => {
+                const text = "Junta-te ao StudioMusic.AI e cria as tuas próprias músicas: " + linkInput.value;
+                window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank", "noopener");
+            });
+        }
+    } catch (error) {
+        console.error("Erro ao carregar convites:", error);
+        showStatus("Não foi possível carregar os teus convites. Tenta novamente mais tarde.", true);
     }
 }
 
