@@ -2288,6 +2288,8 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     referral_reward = credit_source == "referral"
     if referral_reward:
         model = "mureka-7.6"
+        # O payload já foi construído acima; actualizar também o modelo enviado à API.
+        payload["model"] = "mureka-7.6"
         if data.instrumental:
             if credit_lot_id is not None:
                 restore_user_credit(credit_lot_id)
