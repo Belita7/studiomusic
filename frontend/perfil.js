@@ -2527,8 +2527,6 @@ registerProfileEvents();
  * será apresentado sem interromper os restantes eventos.
  */
 
-await checkAPI();
-
 await loadProfile();
 
 }
