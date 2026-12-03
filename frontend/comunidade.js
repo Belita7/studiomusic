@@ -277,7 +277,7 @@
       return;
     }
     if (audio && !audio.paused) audio.pause();
-    $("communityPlayer")?.classList.add("active");
+    $("communityPlayer")?.classList.remove("active");
     $("communityPlayerTitle").textContent = titleOf(song);
     $("communityPlayerArtist").textContent = artistOf(song);
     notify("Player autónomo aberto. A música continuará a tocar ao navegar no StudioMusic.AI.", "success");
