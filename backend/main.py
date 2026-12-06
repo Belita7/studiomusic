@@ -2134,7 +2134,7 @@ async def upload_source_audio(
     await file.close()
     if not content:
         raise HTTPException(status_code=400, detail="O ficheiro de áudio está vazio.")
-    if len(content) >= 10 * 1024 * 1024:
+    if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="O áudio de referência deve ter menos de 10 MB.")
 
     # Validar a duração antes de enviar à Mureka (também no modo MOCK).
