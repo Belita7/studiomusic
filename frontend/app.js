@@ -20,6 +20,7 @@ const FAVORITES_API = `${API_BASE_URL}/api/music/favorites`;
    ============================================================ */
 
 let promptInput;
+let styleInput;
 let titleInput;
 let durationInput;
 let instrumentalInput;
@@ -100,6 +101,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function initializeElements() {
     promptInput = document.getElementById("prompt");
+    styleInput = document.getElementById("style");
     titleInput = document.getElementById("title");
     durationInput = document.getElementById("duration");
     instrumentalInput = document.getElementById("instrumental");
@@ -577,6 +579,7 @@ function setGenerateButtonLoading(loading) {
 
 async function generateMusic() {
     const prompt = promptInput?.value.trim() || "";
+    const style = styleInput?.value.trim() || "";
     const title = titleInput?.value.trim() || "";
     const durationValue = durationInput?.value || "";
     const instrumental = instrumentalInput?.checked || false;
@@ -602,8 +605,8 @@ async function generateMusic() {
     if (referenceFile && prompt) {
         showToast("Atenção: a Mureka 7.6 dará prioridade ao áudio de referência; o prompt escrito não será combinado.", "warning");
     }
-    if (!referenceFile && prompt.length > MAX_PROMPT_LENGTH) {
-        showToast(`O prompt não pode ultrapassar ${MAX_PROMPT_LENGTH} caracteres (limite da Mureka).`, "warning");
+    if (!referenceFile && (prompt.length + (style ? style.length + 2 : 0)) > MAX_PROMPT_LENGTH) {
+        showToast(`A descrição e o estilo juntos não podem ultrapassar ${MAX_PROMPT_LENGTH} caracteres (limite da Mureka).`, "warning");
         return;
     }
     if (lyrics.length > MAX_LYRICS_LENGTH) {
@@ -680,7 +683,7 @@ async function generateMusic() {
                 "Accept": "application/json",
                 "Authorization": `Bearer ${token}`
             },
-            body: JSON.stringify({ prompt, title: title || null, duration, instrumental, lyrics, source_reference_id: sourceReferenceId, vocal_id: vocalId })
+            body: JSON.stringify({ prompt, style, title: title || null, duration, instrumental, lyrics, source_reference_id: sourceReferenceId, vocal_id: vocalId })
         });
         const data = await parseResponse(response);
 
