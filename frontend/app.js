@@ -23,6 +23,7 @@ let promptInput;
 let styleInput;
 let titleInput;
 let durationInput;
+let modelInput;
 let instrumentalInput;
 let promptCounter;
 
@@ -104,6 +105,7 @@ function initializeElements() {
     styleInput = document.getElementById("style");
     titleInput = document.getElementById("title");
     durationInput = document.getElementById("duration");
+    modelInput = document.getElementById("model");
     instrumentalInput = document.getElementById("instrumental");
     promptCounter = document.getElementById("promptCounter");
 
@@ -347,6 +349,7 @@ async function loadCurrentUser() {
         }
 
         localStorage.setItem("user", JSON.stringify(user));
+        await loadModelAccess(token);
 
     } catch (error) {
         console.error("Erro ao carregar utilizador:", error);
@@ -354,6 +357,42 @@ async function loadCurrentUser() {
 
         if (userNameElement) {
             userNameElement.textContent = "Utilizador";
+        }
+    }
+}
+
+
+async function loadModelAccess(token) {
+    if (!modelInput) return;
+    const modelHelp = document.getElementById("modelHelp");
+    // Por segurança, o 9.5 permanece bloqueado até o backend confirmar Premium.
+    const premiumOption = modelInput.querySelector('option[value="mureka-9.5"]');
+    if (premiumOption) premiumOption.disabled = true;
+    modelInput.value = "mureka-7.6";
+
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/subscriptions/me`, {
+            method: "GET",
+            headers: {
+                "Authorization": `Bearer ${token}`,
+                "Accept": "application/json"
+            }
+        });
+        if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
+        const data = await response.json();
+        const planCode = String(data.subscription?.plan_code || "").toLowerCase();
+        const isPremium = data.has_subscription === true && planCode === "premium";
+
+        if (premiumOption) premiumOption.disabled = !isPremium;
+        if (modelHelp) {
+            modelHelp.textContent = isPremium
+                ? "O teu plano Premium permite escolher entre Mureka 7.6 e Mureka 9.5."
+                : "O Mureka 7.6 está disponível no teu plano. O Mureka 9.5 é exclusivo do Premium.";
+        }
+    } catch (error) {
+        console.warn("Não foi possível confirmar o acesso ao modelo Premium:", error);
+        if (modelHelp) {
+            modelHelp.textContent = "Não foi possível confirmar o plano. Por segurança, apenas o Mureka 7.6 está disponível.";
         }
     }
 }
@@ -684,7 +723,7 @@ async function generateMusic() {
                 "Accept": "application/json",
                 "Authorization": `Bearer ${token}`
             },
-            body: JSON.stringify({ prompt, style, title: title || null, duration, instrumental, lyrics, source_reference_id: sourceReferenceId, vocal_id: vocalId })
+            body: JSON.stringify({ prompt, style, title: title || null, duration, model: modelInput?.value || "mureka-7.6", instrumental, lyrics, source_reference_id: sourceReferenceId, vocal_id: vocalId })
         });
         const data = await parseResponse(response);
 
