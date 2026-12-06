@@ -3979,6 +3979,140 @@ def admin_get_music(
 # ADMIN — DESCARREGAR QUALQUER MÚSICA
 # ============================================================
 
+@app.get("/api/music/{song_id}/download")
+def download_user_music(
+    song_id: int,
+    user=Depends(get_current_user)
+):
+    """Descarrega a música com título e metadados StudioMusic.AI."""
+    song = get_song(song_id)
+    if not song:
+        raise HTTPException(status_code=404, detail="Música não encontrada.")
+    if song.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="A música ainda não está concluída.")
+    if not can_access_song(song, user):
+        raise HTTPException(status_code=403, detail="Não tem permissão para descarregar esta música.")
+
+    title = str(song.get("title") or "Música StudioMusic.AI").strip()
+    description = str(song.get("description") or song.get("prompt") or "Música criada com StudioMusic.AI.").strip()
+    import re
+    safe_title = re.sub(r'[<>:"/\\\\|?*]+', "", title)
+    safe_title = re.sub(r"\\s+", " ", safe_title).strip()[:120] or "Música StudioMusic.AI"
+
+    audio_file = song.get("audio_file")
+    if audio_file:
+        filename = Path(str(audio_file)).name
+        file_path = MUSIC_DIR / filename
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Ficheiro de áudio não encontrado no servidor.")
+        suffix = file_path.suffix.lower() or ".mp3"
+        if suffix == ".mp3":
+            try:
+                from mutagen.mp3 import MP3
+                from mutagen.id3 import ID3, TIT2, TPE1, TALB, TPUB, COMM, TXXX
+                audio = MP3(str(file_path), ID3=ID3)
+                if audio.tags is None:
+                    audio.add_tags()
+                for frame in ("TIT2", "TPE1", "TALB", "TPUB", "COMM", "TXXX"):
+                    audio.tags.delall(frame)
+                audio.tags.add(TIT2(encoding=3, text=title))
+                audio.tags.add(TPE1(encoding=3, text="StudioMusic.AI"))
+                audio.tags.add(TALB(encoding=3, text="StudioMusic.AI"))
+                audio.tags.add(TPUB(encoding=3, text="StudioMusic.AI"))
+                audio.tags.add(COMM(encoding=3, lang="por", desc="Descrição", text=description))
+                audio.tags.add(TXXX(encoding=3, desc="Plataforma", text="StudioMusic.AI"))
+                audio.save(v2_version=4)
+            except Exception:
+                logger.warning("Não foi possível aplicar metadados ID3 à música %s.", song_id, exc_info=True)
+        return FileResponse(
+            path=file_path,
+            media_type="audio/mpeg" if suffix == ".mp3" else "application/octet-stream",
+            filename=f"{safe_title}{suffix}",
+            content_disposition_type="attachment"
+        )
+
+    external_url = str(song.get("audio_url") or "").strip()
+    if urlparse(external_url).scheme != "https" or not urlparse(external_url).hostname:
+        raise HTTPException(status_code=404, detail="O ficheiro de áudio externo não está disponível.")
+
+    upstream = None
+    try:
+        download_url = external_url
+        for redirect_count in range(6):
+            current = urlparse(download_url)
+            if current.scheme != "https" or not current.hostname:
+                raise HTTPException(status_code=400, detail="Destino externo de áudio não permitido.")
+            resolved = socket.getaddrinfo(current.hostname, current.port or 443, type=socket.SOCK_STREAM)
+            if not resolved:
+                raise HTTPException(status_code=502, detail="Não foi possível resolver o servidor de áudio.")
+            for address in resolved:
+                if not ipaddress.ip_address(address[4][0]).is_global:
+                    raise HTTPException(status_code=400, detail="Endereço externo de áudio não permitido.")
+            upstream = requests.get(download_url, stream=True, timeout=(10, 120), allow_redirects=False)
+            if upstream.status_code in {301, 302, 303, 307, 308}:
+                location = upstream.headers.get("Location")
+                upstream.close()
+                if not location or redirect_count >= 5:
+                    raise HTTPException(status_code=502, detail="Redireccionamento de áudio inválido ou excessivo.")
+                download_url = urljoin(download_url, location)
+                continue
+            upstream.raise_for_status()
+            break
+        else:
+            raise HTTPException(status_code=502, detail="Não foi possível localizar o ficheiro de áudio.")
+
+        chunks = []
+        total_size = 0
+        for chunk in upstream.iter_content(chunk_size=64 * 1024):
+            if not chunk:
+                continue
+            total_size += len(chunk)
+            if total_size > 100 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="O ficheiro de áudio excede o limite de download.")
+            chunks.append(chunk)
+        content = b"".join(chunks)
+        content_type = upstream.headers.get("Content-Type", "audio/mpeg").split(";")[0]
+    except HTTPException:
+        raise
+    except (requests.RequestException, OSError, ValueError):
+        logger.exception("Falha ao obter áudio externo para download (song_id=%s).", song_id)
+        raise HTTPException(status_code=502, detail="Não foi possível obter o áudio do fornecedor.")
+    finally:
+        if upstream is not None:
+            upstream.close()
+
+    if "mpeg" in content_type or urlparse(external_url).path.lower().endswith(".mp3"):
+        try:
+            from mutagen.mp3 import MP3
+            from mutagen.id3 import ID3, TIT2, TPE1, TALB, TPUB, COMM, TXXX
+            audio_buffer = io.BytesIO(content)
+            audio = MP3(audio_buffer, ID3=ID3)
+            if audio.tags is None:
+                audio.add_tags()
+            for frame in ("TIT2", "TPE1", "TALB", "TPUB", "COMM", "TXXX"):
+                audio.tags.delall(frame)
+            audio.tags.add(TIT2(encoding=3, text=title))
+            audio.tags.add(TPE1(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(TALB(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(TPUB(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(COMM(encoding=3, lang="por", desc="Descrição", text=description))
+            audio.tags.add(TXXX(encoding=3, desc="Plataforma", text="StudioMusic.AI"))
+            audio.save(filething=audio_buffer, v2_version=4)
+            content = audio_buffer.getvalue()
+            content_type = "audio/mpeg"
+        except Exception:
+            logger.warning("Não foi possível aplicar metadados ID3 ao áudio externo %s.", song_id, exc_info=True)
+
+    from urllib.parse import quote
+    download_name = f"{safe_title}.mp3"
+    disposition = f'attachment; filename="studiomusic-{song_id}.mp3"; filename*=UTF-8\'\'{quote(download_name)}'
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type=content_type,
+        headers={"Content-Disposition": disposition}
+    )
+
+
 @app.get("/api/admin/music/{song_id}/download")
 def admin_download_music(
     song_id: int,
