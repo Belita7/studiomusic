@@ -54,9 +54,10 @@ import logging
 import secrets
 import asyncio
 import json
-
+import io
 
 import requests
+from mutagen import File as MutagenFile
 import jwt
 import time
 
@@ -441,6 +442,7 @@ APP_NAME = "StudioMusic.AI"
 
 MAX_PROMPT_LENGTH = 1024
 MAX_AUDIO_DURATION = 600
+MAX_REFERENCE_AUDIO_DURATION = 30
 
 # ============================================================
 # FASTAPI
@@ -2134,6 +2136,17 @@ async def upload_source_audio(
         raise HTTPException(status_code=400, detail="O ficheiro de áudio está vazio.")
     if len(content) >= 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="O áudio de referência deve ter menos de 10 MB.")
+
+    # Validar a duração antes de enviar à Mureka (também no modo MOCK).
+    try:
+        audio_file = MutagenFile(io.BytesIO(content))
+        audio_duration = float(audio_file.info.length) if audio_file and audio_file.info else 0
+    except Exception:
+        audio_duration = 0
+    if audio_duration <= 0:
+        raise HTTPException(status_code=415, detail="Não foi possível ler a duração do áudio. Envia um ficheiro MP3 ou M4A válido.")
+    if audio_duration > MAX_REFERENCE_AUDIO_DURATION:
+        raise HTTPException(status_code=400, detail=f"O áudio de referência não pode ultrapassar {MAX_REFERENCE_AUDIO_DURATION} segundos. O ficheiro tem {audio_duration:.1f} segundos.")
 
     if MUSIC_MOCK_MODE:
         return {
