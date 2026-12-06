@@ -697,6 +697,14 @@ async function generateMusic() {
             showToast(data.notice, "warning");
         }
 
+        if (data?.mock === true) {
+            const detail = data.message || "Teste simulado concluído. Nenhum áudio foi gerado e nenhum crédito foi descontado.";
+            showGenerationStatus("Teste técnico concluído", detail, true);
+            showToast("Teste técnico concluído sem custos de geração.", "success");
+            console.info("StudioMusic.AI mock diagnostics:", data.diagnostics || {});
+            return;
+        }
+
         const songId = data.song_id || data.id;
         if (!songId) {
             throw new Error(data.message || "O servidor aceitou o pedido, mas não devolveu o ID da música.");
