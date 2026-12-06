@@ -602,7 +602,7 @@ async function generateMusic() {
     if (referenceFile && prompt) {
         showToast("Atenção: a Mureka 7.6 dará prioridade ao áudio de referência; o prompt escrito não será combinado.", "warning");
     }
-    if (prompt.length > MAX_PROMPT_LENGTH) {
+    if (!referenceFile && prompt.length > MAX_PROMPT_LENGTH) {
         showToast(`O prompt não pode ultrapassar ${MAX_PROMPT_LENGTH} caracteres (limite da Mureka).`, "warning");
         return;
     }
