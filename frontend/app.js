@@ -698,10 +698,25 @@ async function generateMusic() {
         }
 
         if (data?.mock === true) {
-            const detail = data.message || "Teste simulado concluído. Nenhum áudio foi gerado e nenhum crédito foi descontado.";
-            showGenerationStatus("Teste técnico concluído", detail, true);
+            const diagnostics = data.diagnostics || {};
+            const diagnosticLines = [
+                data.message || "Teste simulado concluído. Nenhum áudio foi gerado e nenhum crédito foi descontado.",
+                "",
+                "DIAGNÓSTICO DO PEDIDO",
+                `Modelo: ${data.model || "não informado"}`,
+                `Endpoint preparado: ${data.endpoint || "não informado"}`,
+                `Descrição recebida: ${Number(diagnostics.prompt_characters || 0)} caracteres`,
+                `Estilo recebido: ${Number(diagnostics.style_characters || 0)} caracteres`,
+                `Prompt combinado: ${Number(diagnostics.combined_prompt_characters || 0)} caracteres`,
+                `Letra recebida: ${Number(diagnostics.lyrics_characters || 0)} caracteres`,
+                `Áudio de referência: ${diagnostics.has_reference_audio ? "sim" : "não"}`,
+                `Vocal ID: ${diagnostics.has_vocal_id ? "sim" : "não"}`,
+                `Instrumental: ${diagnostics.instrumental ? "sim" : "não"}`,
+                `Campos preparados: ${Array.isArray(diagnostics.payload_fields) ? diagnostics.payload_fields.join(", ") : "não informados"}`
+            ];
+            showGenerationStatus("Teste técnico concluído", diagnosticLines.join("\\n"), true);
             showToast("Teste técnico concluído sem custos de geração.", "success");
-            console.info("StudioMusic.AI mock diagnostics:", data.diagnostics || {});
+            console.info("StudioMusic.AI mock diagnostics:", diagnostics);
             return;
         }
 
