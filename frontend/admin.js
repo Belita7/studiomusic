@@ -1462,8 +1462,8 @@ async function downloadSong(song) {
         const link = document.createElement("a");
         link.href = url;
         const safeTitle = String(song.title || `StudioMusic-${Number(song.id)}`)
-            .replace(/[<>:"/\\\\|?*]/g, "")
-            .replace(/\\s+/g, " ")
+            .replace(/[<>:"/\\|?*]/g, "")
+            .replace(/\s+/g, " ")
             .trim()
             .slice(0, 120) || `StudioMusic-${Number(song.id)}`;
         link.download = safeTitle.toLowerCase().endsWith(".mp3")
