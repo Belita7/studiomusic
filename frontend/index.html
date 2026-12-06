@@ -257,7 +257,7 @@
                             <span
                                 id="promptCounter"
                                 class="character-counter">
-                                0 / 4000
+                                0 / 1024
                             </span>
 
                         </div>
@@ -265,12 +265,12 @@
                             id="prompt"
                             name="prompt"
                             rows="7"
-                            maxlength="4000"
+                            maxlength="1024"
                             placeholder="Descreva o gênero, ritmo, instrumentos, atmosfera, voz, andamento e outros detalhes da música..."
                         ></textarea>
                         <p class="field-help">
-                            Quanto mais detalhada for a descrição,
-                            mais controle você terá sobre o resultado.
+                            Descreva o género, ritmo, instrumentos, ambiente e voz. Limite: 1024 caracteres.
+                            Se carregar um áudio de referência, a Mureka 7.6 dará prioridade ao áudio; a API não combina esse controlo com o prompt textual.
                         </p>
 
                     </div>
@@ -388,16 +388,32 @@
                             </div>
 
                         </div>
-
+                        <p class="field-help">
+                            No modelo Mureka 7.6, a duração é determinada automaticamente. A seleção acima não altera a duração enviada ao fornecedor.
+                        </p>
                     </div>
-                    <!--ÁUDIO DE REFERÊNCIA - MINHA VOZ-->
-                    <div class="form-group voice-upload-section">
-                        <label for="voiceAudioInput">
-                            Minha voz
+
+                    <!-- REFERÊNCIA MUSICAL -->
+                    <div class="form-group" id="musicReferenceSection">
+                        <label for="referenceAudioInput">
+                            Áudio de referência musical
                             <span class="optional">(opcional)</span>
                         </label>
                         <p class="field-help">
-                            Carregue uma gravação da sua voz para utilizar como referência quando a geração com áudio estiver disponivel.
+                            Envie MP3 ou M4A com menos de 10 MB. A Mureka usa este áudio para orientar a música. Quando selecionado, o áudio é o controlo principal e o prompt escrito não é combinado pela API.
+                        </p>
+                        <input type="file" id="referenceAudioInput" accept=".mp3,.m4a,audio/mpeg,audio/mp4">
+                        <span id="referenceAudioFileName" class="field-help" aria-live="polite">Nenhum áudio de referência selecionado.</span>
+                    </div>
+
+                    <!-- PRÉ-VISUALIZAÇÃO DE VOZ -->
+                    <div class="form-group voice-upload-section">
+                        <label for="voiceAudioInput">
+                            Pré-visualizar gravação de voz
+                            <span class="optional">(opcional)</span>
+                        </label>
+                        <p class="field-help">
+                            Este campo serve apenas para pré-visualizar o ficheiro. Não é o áudio de referência musical nem é enviado para a geração.
                         </p>
                         <div class="voice-upload-card">
                             <input
