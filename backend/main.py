@@ -388,6 +388,10 @@ except Exception:
 MUREKA_API_KEY = os.getenv("MUREKA_API_KEY", "").strip()
 MUREKA_BASE_URL = os.getenv("MUREKA_BASE_URL", "https://api.mureka.ai").strip().rstrip("/")
 MUREKA_MODEL = os.getenv("MUREKA_MODEL", "mureka-7.6").strip()
+MUSIC_PROVIDER_MODE = os.getenv("MUSIC_PROVIDER_MODE", "mureka").strip().lower()
+if MUSIC_PROVIDER_MODE not in {"mureka", "mock"}:
+    raise RuntimeError("MUSIC_PROVIDER_MODE deve ser 'mureka' ou 'mock'.")
+MUSIC_MOCK_MODE = MUSIC_PROVIDER_MODE == "mock"
 # Test mode: strictly limited to an allowlisted account configured in Render.
 MUREKA_TEST_MODE = os.getenv("MUREKA_TEST_MODE", "false").strip().lower() in {"1", "true", "yes", "on"}
 MUREKA_TEST_EMAILS = {email.strip().lower() for email in os.getenv("MUREKA_TEST_EMAILS", "").split(",") if email.strip()}
@@ -1471,7 +1475,8 @@ def health():
         "database": True,
 
         "mureka_configured": bool(MUREKA_API_KEY),
-        "provider": "mureka",
+        "provider": MUSIC_PROVIDER_MODE,
+        "mock_mode": MUSIC_MOCK_MODE,
         "model": MUREKA_MODEL,
 
         "features": {
@@ -1506,7 +1511,8 @@ def api_config():
 
         "model": MUREKA_MODEL,
 
-        "provider": "mureka",
+        "provider": MUSIC_PROVIDER_MODE,
+        "mock_mode": MUSIC_MOCK_MODE,
         "mureka_configured": bool(MUREKA_API_KEY),
 
         "max_prompt_length":
@@ -2107,9 +2113,11 @@ async def upload_source_audio(
     user=Depends(get_current_user)
 ):
     """Envia o áudio de referência recebido ao backend e à API Mureka."""
-    if not MUREKA_API_KEY:
+    if not MUSIC_MOCK_MODE and not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
     admin_access = bool(user.get("is_admin"))
+    if MUSIC_MOCK_MODE and not admin_access:
+        raise HTTPException(status_code=503, detail="O modo de teste simulado está activo apenas para administradores.")
     if not admin_access and not get_user_paid_subscription(user["id"]) and not is_mureka_test_user(user):
         raise HTTPException(status_code=403, detail="O envio de áudio requer uma subscrição paga ou acesso de teste autorizado.")
     if purpose not in {"reference", "instrumental"}:
@@ -2126,6 +2134,17 @@ async def upload_source_audio(
         raise HTTPException(status_code=400, detail="O ficheiro de áudio está vazio.")
     if len(content) >= 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="O áudio de referência deve ter menos de 10 MB.")
+
+    if MUSIC_MOCK_MODE:
+        return {
+            "success": True,
+            "mock": True,
+            "reference_id": f"mock-reference-{int(time.time())}",
+            "instrumental_id": f"mock-reference-{int(time.time())}" if purpose == "instrumental" else None,
+            "filename": filename,
+            "size_bytes": len(content),
+            "message": "Áudio validado localmente; não foi enviado à Mureka."
+        }
 
     try:
         response = requests.post(
@@ -2162,8 +2181,10 @@ async def clone_voice_sample(
     user=Depends(get_current_user)
 ):
     """Cria um Vocal ID Mureka apenas para uma voz que o utilizador tem direito a usar."""
-    if not MUREKA_API_KEY:
+    if not MUSIC_MOCK_MODE and not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
+    if MUSIC_MOCK_MODE and not bool(user.get("is_admin")):
+        raise HTTPException(status_code=503, detail="O modo de teste simulado está activo apenas para administradores.")
     if not bool(user.get("is_admin")) and not get_user_paid_subscription(user["id"]):
         raise HTTPException(status_code=403, detail="A clonagem vocal requer uma subscrição paga activa.")
     if not authorized:
@@ -2177,6 +2198,14 @@ async def clone_voice_sample(
         raise HTTPException(status_code=400, detail="A amostra vocal está vazia.")
     if len(content) >= 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="A amostra vocal deve ter menos de 10 MB.")
+    if MUSIC_MOCK_MODE:
+        return {
+            "success": True,
+            "mock": True,
+            "vocal_id": f"mock-vocal-{int(time.time())}",
+            "message": "A amostra foi validada; não foi enviada à Mureka nem foi criada uma voz real."
+        }
+
     try:
         response = requests.post(
             f"{MUREKA_BASE_URL}/v1/song/vocal-clone",
@@ -2206,8 +2235,12 @@ async def clone_voice_sample(
 @app.post("/api/music/generate")
 def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     """Cria uma tarefa de música na Mureka, mantendo a cobrança de créditos."""
-    if not MUREKA_API_KEY:
+    if not MUSIC_MOCK_MODE and not MUREKA_API_KEY:
         raise HTTPException(status_code=503, detail="MUREKA_API_KEY não configurada no servidor.")
+
+    # O modo mock é exclusivo do administrador e nunca contacta a Mureka nem consome créditos.
+    if MUSIC_MOCK_MODE and not bool(user.get("is_admin")):
+        raise HTTPException(status_code=503, detail="O modo de teste simulado está activo apenas para administradores.")
 
     # O administrador autenticado tem acesso ilimitado sem consumir créditos.
     # O bypass vem do registo do utilizador validado pelo backend, nunca do frontend.
@@ -2295,6 +2328,28 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
             payload["duration"] = max(120, min(300, int(data.duration)))
 
     title = (data.title or "Nova música StudioMusic.AI").strip()[:100]
+
+    if MUSIC_MOCK_MODE:
+        return {
+            "success": True,
+            "mock": True,
+            "provider": "mock",
+            "model": model,
+            "endpoint": endpoint,
+            "title": title,
+            "message": "Teste técnico concluído. Os dados foram validados e o pedido foi preparado, mas nenhuma música foi gerada, nenhum crédito foi descontado e nenhuma chamada foi enviada à Mureka.",
+            "diagnostics": {
+                "prompt_characters": len(prompt),
+                "style_characters": len(style),
+                "combined_prompt_characters": len(music_prompt),
+                "lyrics_characters": len(lyrics),
+                "has_reference_audio": bool(reference_id),
+                "has_vocal_id": bool(vocal_id),
+                "instrumental": bool(data.instrumental),
+                "payload_fields": sorted(payload.keys())
+            }
+        }
+
     credit_lot_id = None if (test_access or admin_access) else consume_user_credit(user["id"])
     if not (test_access or admin_access) and credit_lot_id is None:
         available = get_user_credit_balance(user["id"])
