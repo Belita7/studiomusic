@@ -2353,6 +2353,41 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     title = (data.title or "Nova música StudioMusic.AI").strip()[:100]
 
     if MUSIC_MOCK_MODE:
+        # Diagnóstico detalhado para administradores: mostra exactamente os dados
+        # preparados para a Mureka, sem executar a chamada nem consumir créditos.
+        omitted_fields = []
+        if reference_id and music_prompt and (data.instrumental or lyrics):
+            omitted_fields.append({
+                "field": "prompt",
+                "reason": (
+                    "Com áudio de referência, a modalidade instrumental utiliza "
+                    "instrumental_id como controlo; a API não documenta a combinação com prompt."
+                    if data.instrumental else
+                    "Com letra e áudio de referência, o pedido envia lyrics + reference_id; "
+                    "a combinação adicional com prompt não está documentada pela Mureka."
+                )
+            })
+        if not lyrics and not data.instrumental and reference_id:
+            omitted_fields.append({
+                "field": "reference_id",
+                "reason": "A geração de música com voz e áudio de referência exige letra neste fluxo."
+            })
+        if not gender:
+            omitted_fields.append({
+                "field": "gender",
+                "reason": "Não foi seleccionado um género vocal."
+            })
+        if not vocal_id:
+            omitted_fields.append({
+                "field": "vocal_id",
+                "reason": "Não foi indicado um perfil vocal."
+            })
+        if model != "mureka-9.5" or not data.duration or reference_id:
+            omitted_fields.append({
+                "field": "duration",
+                "reason": "A duração só é incluída neste fluxo para mureka-9.5 quando indicada e sem áudio de referência."
+            })
+
         return {
             "success": True,
             "mock": True,
@@ -2361,6 +2396,24 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
             "endpoint": endpoint,
             "title": title,
             "message": "Teste técnico concluído. Os dados foram validados e o pedido foi preparado, mas nenhuma música foi gerada, nenhum crédito foi descontado e nenhuma chamada foi enviada à Mureka.",
+            "provider_call_performed": False,
+            "credits_consumed": False,
+            "input_received": {
+                "prompt": prompt,
+                "style": style,
+                "lyrics": lyrics,
+                "source_reference_id": reference_id or None,
+                "source_url_provided": bool(data.source_url),
+                "vocal_id": vocal_id or None,
+                "vocal_gender": gender,
+                "instrumental": bool(data.instrumental),
+                "requested_model": requested_model,
+                "effective_model": model,
+                "duration": data.duration
+            },
+            "prepared_payload": payload,
+            "omitted_fields": omitted_fields,
+            "generation_notice": generation_notice,
             "diagnostics": {
                 "prompt_characters": len(prompt),
                 "style_characters": len(style),
