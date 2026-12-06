@@ -1461,7 +1461,14 @@ async function downloadSong(song) {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `studiomusic-${Number(song.id)}.mp3`;
+        const safeTitle = String(song.title || `StudioMusic-${Number(song.id)}`)
+            .replace(/[<>:"/\\\\|?*]/g, "")
+            .replace(/\\s+/g, " ")
+            .trim()
+            .slice(0, 120) || `StudioMusic-${Number(song.id)}`;
+        link.download = safeTitle.toLowerCase().endsWith(".mp3")
+            ? safeTitle
+            : `${safeTitle}.mp3`;
         document.body.appendChild(link);
         link.click();
         link.remove();
