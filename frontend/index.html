@@ -414,9 +414,9 @@
                             <span class="optional">(opcional)</span>
                         </label>
                         <p class="field-help">
-                            Envie MP3 ou M4A com menos de 10 MB. A Mureka usa este áudio para orientar a música. Quando selecionado, o áudio é o controlo principal e o prompt escrito não é combinado pela API.
+                            Escolha um áudio MP3 ou M4A com menos de 10 MB e até 30 segundos. No telefone, o seletor de áudio poderá oferecer gravação pelo microfone ou escolha de ficheiros. A câmara não é necessária.
                         </p>
-                        <input type="file" id="referenceAudioInput" accept=".mp3,.m4a,audio/mpeg,audio/mp4">
+                        <input type="file" id="referenceAudioInput" accept="audio/*,.mp3,.m4a" aria-label="Escolher áudio de referência">
                         <span id="referenceAudioFileName" class="field-help" aria-live="polite">Nenhum áudio de referência selecionado.</span>
                     </div>
 
