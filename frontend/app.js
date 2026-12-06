@@ -349,7 +349,7 @@ async function loadCurrentUser() {
         }
 
         localStorage.setItem("user", JSON.stringify(user));
-        await loadModelAccess(token);
+        await loadModelAccess(token, user);
 
     } catch (error) {
         console.error("Erro ao carregar utilizador:", error);
@@ -362,13 +362,22 @@ async function loadCurrentUser() {
 }
 
 
-async function loadModelAccess(token) {
+async function loadModelAccess(token, user = {}) {
     if (!modelInput) return;
     const modelHelp = document.getElementById("modelHelp");
-    // Por segurança, o 9.5 permanece bloqueado até o backend confirmar Premium.
     const premiumOption = modelInput.querySelector('option[value="mureka-9.5"]');
     if (premiumOption) premiumOption.disabled = true;
     modelInput.value = "mureka-7.6";
+
+    // O backend identifica o administrador através do campo is_admin.
+    // A interface também deve disponibilizar os dois modelos à conta admin.
+    if (user.is_admin === true) {
+        if (premiumOption) premiumOption.disabled = false;
+        if (modelHelp) {
+            modelHelp.textContent = "Acesso de administrador: Mureka 7.6 e Mureka 9.5 disponíveis.";
+        }
+        return;
+    }
 
     try {
         const response = await fetch(`${API_BASE_URL}/api/subscriptions/me`, {
