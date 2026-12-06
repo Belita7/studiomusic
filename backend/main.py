@@ -2227,10 +2227,10 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     reference_id = (data.source_reference_id or "").strip()
     if data.source_url and not reference_id:
         raise HTTPException(status_code=400, detail="O áudio precisa de ser enviado primeiro para /api/music/upload-source.")
-    if not (prompt or lyrics or reference_id):
-        raise HTTPException(status_code=400, detail="Indique uma descrição, forneça a letra ou carregue um áudio de referência.")
-    if len(prompt) > 1024 or len(style) > 1024:
-        raise HTTPException(status_code=400, detail="A descrição musical da Mureka não pode ultrapassar 1024 caracteres.")
+    if not (prompt or style or lyrics or reference_id):
+        raise HTTPException(status_code=400, detail="Indique uma descrição, um estilo musical, forneça a letra ou carregue um áudio de referência.")
+    if len(prompt) > 1024 or len(style) > 256:
+        raise HTTPException(status_code=400, detail="A descrição não pode ultrapassar 1024 caracteres e o estilo não pode ultrapassar 256 caracteres.")
     if data.vocal_gender not in {None, "m", "f", "male", "female"}:
         raise HTTPException(status_code=400, detail="vocal_gender deve ser m/f ou male/female.")
     vocal_id = (data.vocal_id or "").strip()
@@ -2244,7 +2244,9 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     if model == "mureka-o2" and vocal_id:
         raise HTTPException(status_code=400, detail="O modelo mureka-o2 não aceita um perfil vocal vocal_id.")
     gender = {"m": "male", "f": "female"}.get(data.vocal_gender, data.vocal_gender)
-    music_prompt = ", ".join(part for part in (prompt, style) if part)[:1024]
+    music_prompt = ", ".join(part for part in (prompt, style) if part)
+    if len(music_prompt) > 1024:
+        raise HTTPException(status_code=400, detail="A descrição e o estilo juntos não podem ultrapassar 1024 caracteres.")
 
     generation_notice = None
 
