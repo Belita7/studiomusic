@@ -2283,10 +2283,20 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     if data.instrumental and vocal_id:
         raise HTTPException(status_code=400, detail="Uma voz clonada não pode ser usada numa geração instrumental.")
 
-    model = (data.model or MUREKA_MODEL).strip()
-    allowed_models = {"mureka-7.6", "mureka-8", "mureka-9", "mureka-9.5", "mureka-o2"}
-    if model not in allowed_models:
-        model = MUREKA_MODEL if MUREKA_MODEL in allowed_models else "mureka-7.6"
+    # Apenas o plano Premium pode escolher entre Mureka 7.6 e 9.5.
+    # A permissão é confirmada no backend pela subscrição activa, nunca pelo frontend.
+    active_subscription = get_user_subscription(user["id"])
+    premium_access = bool(
+        admin_access
+        or (
+            active_subscription
+            and str(active_subscription.get("plan_code") or "").strip().lower() == "premium"
+        )
+    )
+    requested_model = (data.model or "mureka-7.6").strip().lower()
+    if requested_model not in {"mureka-7.6", "mureka-9.5"}:
+        requested_model = "mureka-7.6"
+    model = requested_model if premium_access else "mureka-7.6"
     if model == "mureka-o2" and vocal_id:
         raise HTTPException(status_code=400, detail="O modelo mureka-o2 não aceita um perfil vocal vocal_id.")
     gender = {"m": "male", "f": "female"}.get(data.vocal_gender, data.vocal_gender)
