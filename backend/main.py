@@ -3454,10 +3454,69 @@ def serve_audio(
             detail="Ficheiro de áudio não encontrado no servidor."
         )
 
+    # Aplicar metadados ID3 ao MP3 com o título e a descrição guardados
+    # na plataforma. Mutagen já faz parte das dependências do backend.
+    download_title = str(song.get("title") or "Música StudioMusic.AI").strip()
+    download_description = str(
+        song.get("description")
+        or song.get("prompt")
+        or "Música criada com StudioMusic.AI."
+    ).strip()
+
+    if file_path.suffix.lower() == ".mp3":
+        try:
+            from mutagen.mp3 import MP3
+            from mutagen.id3 import ID3, TIT2, TPE1, TALB, TPUB, COMM, TXXX
+
+            audio = MP3(str(file_path), ID3=ID3)
+            if audio.tags is None:
+                audio.add_tags()
+
+            audio.tags.delall("TIT2")
+            audio.tags.delall("TPE1")
+            audio.tags.delall("TALB")
+            audio.tags.delall("TPUB")
+            audio.tags.delall("COMM")
+            audio.tags.delall("TXXX")
+
+            audio.tags.add(TIT2(encoding=3, text=download_title))
+            audio.tags.add(TPE1(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(TALB(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(TPUB(encoding=3, text="StudioMusic.AI"))
+            audio.tags.add(COMM(
+                encoding=3,
+                lang="por",
+                desc="Descrição",
+                text=download_description
+            ))
+            audio.tags.add(TXXX(
+                encoding=3,
+                desc="Plataforma",
+                text="StudioMusic.AI"
+            ))
+            audio.save(v2_version=4)
+        except Exception:
+            # A falha nos metadados não deve impedir o download do áudio.
+            logger.warning(
+                "Não foi possível aplicar metadados ID3 à música %s.",
+                song_id,
+                exc_info=True
+            )
+
+    # O nome enviado no Content-Disposition usa o título da música,
+    # mantendo a extensão real do ficheiro.
+    import re
+    safe_title = re.sub(r'[<>:"/\\\\|?*]+', "", download_title)
+    safe_title = re.sub(r"\\s+", " ", safe_title).strip()[:120]
+    if not safe_title:
+        safe_title = "Música StudioMusic.AI"
+    download_filename = f"{safe_title}{file_path.suffix or '.mp3'}"
+
     return FileResponse(
         path=file_path,
         media_type="audio/mpeg",
-        filename=filename
+        filename=download_filename,
+        content_disposition_type="attachment"
     )
 
 
