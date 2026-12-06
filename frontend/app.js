@@ -714,7 +714,7 @@ async function generateMusic() {
                 `Instrumental: ${diagnostics.instrumental ? "sim" : "não"}`,
                 `Campos preparados: ${Array.isArray(diagnostics.payload_fields) ? diagnostics.payload_fields.join(", ") : "não informados"}`
             ];
-            showGenerationStatus("Teste técnico concluído", diagnosticLines.join("\\n"), true);
+            showGenerationStatus("Teste técnico concluído", diagnosticLines.join("\n"), true);
             showToast("Teste técnico concluído sem custos de geração.", "success");
             console.info("StudioMusic.AI mock diagnostics:", diagnostics);
             return;
