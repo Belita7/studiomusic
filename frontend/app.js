@@ -116,32 +116,26 @@ function initializeElements() {
 
     generateBtn = document.getElementById("generateBtn");
 
-    // Uploads de áudio apresentados numa grelha própria, fora da área do botão.
+    // O campo de referência musical é estático no index.html.
+    referenceAudioInput = document.getElementById("referenceAudioInput");
+    const referenceAudioFileName = document.getElementById("referenceAudioFileName");
+    if (referenceAudioInput && referenceAudioFileName && referenceAudioInput.dataset.initialized !== "true") {
+        referenceAudioInput.dataset.initialized = "true";
+        referenceAudioInput.addEventListener("change", () => {
+            const file = referenceAudioInput.files && referenceAudioInput.files[0];
+            referenceAudioFileName.textContent = file
+                ? "Áudio selecionado: " + file.name
+                : "Nenhum áudio de referência selecionado.";
+        });
+    }
+
+    // A amostra vocal continua separada da referência musical.
     let audioUploadsGrid = document.getElementById("audioUploadsGrid");
     if (!audioUploadsGrid && generateBtn && generateBtn.parentElement) {
         audioUploadsGrid = document.createElement("div");
         audioUploadsGrid.id = "audioUploadsGrid";
         audioUploadsGrid.className = "audio-uploads-grid";
         generateBtn.parentElement.parentElement.insertBefore(audioUploadsGrid, generateBtn.parentElement);
-    }
-
-    referenceAudioInput = document.getElementById("referenceAudioInput");
-    if (!referenceAudioInput && audioUploadsGrid) {
-        const referenceWrap = document.createElement("div");
-        referenceWrap.id = "referenceAudioUploadWrapper";
-        referenceWrap.className = "audio-upload-card";
-        const referenceLabel = document.createElement("label");
-        referenceLabel.htmlFor = "referenceAudioInput";
-        referenceLabel.textContent = "Áudio de referência";
-        const referenceHelp = document.createElement("p");
-        referenceHelp.className = "field-help";
-        referenceHelp.textContent = "MP3 ou M4A, menos de 10 MB. A Mureka utiliza um excerto de até 30 segundos.";
-        referenceAudioInput = document.createElement("input");
-        referenceAudioInput.type = "file";
-        referenceAudioInput.id = "referenceAudioInput";
-        referenceAudioInput.accept = ".mp3,.m4a,audio/mpeg,audio/mp4";
-        referenceWrap.append(referenceLabel, referenceHelp, referenceAudioInput);
-        audioUploadsGrid.appendChild(referenceWrap);
     }
 
     voiceSampleInput = document.getElementById("voiceSampleInput");
@@ -587,15 +581,26 @@ async function generateMusic() {
     const durationValue = durationInput?.value || "";
     const instrumental = instrumentalInput?.checked || false;
     const lyrics = getLyrics();
+    const referenceInput = referenceAudioInput ||
+        document.getElementById("sourceAudioInput") ||
+        document.getElementById("audioReference");
+    const referenceFile = referenceInput && referenceInput.files && referenceInput.files[0];
 
     if (!promptInput) {
         showToast("Campo de descrição da música não encontrado.", "error");
         return;
     }
-    if (!prompt) {
-        showToast("Descreve primeiro a música que desejas criar.", "warning");
+    if (!prompt && !referenceFile) {
+        showToast("Escreve uma descrição ou seleciona um áudio de referência musical.", "warning");
         promptInput.focus();
         return;
+    }
+    if (referenceFile && !instrumental && !lyrics) {
+        showToast("Para criar uma música com voz a partir de um áudio de referência, também precisas de fornecer a letra.", "warning");
+        return;
+    }
+    if (referenceFile && prompt) {
+        showToast("Atenção: a Mureka 7.6 dará prioridade ao áudio de referência; o prompt escrito não será combinado.", "warning");
     }
     if (prompt.length > MAX_PROMPT_LENGTH) {
         showToast(`O prompt não pode ultrapassar ${MAX_PROMPT_LENGTH} caracteres (limite da Mureka).`, "warning");
@@ -628,10 +633,6 @@ async function generateMusic() {
         // to the backend first; the backend forwards it to Mureka and returns
         // the provider reference ID used by the generation request.
         let sourceReferenceId = null;
-        const referenceInput = referenceAudioInput || document.querySelector(
-            "#sourceAudioInput, #audioReference, input[type='file'][accept*='audio']"
-        );
-        const referenceFile = referenceInput?.files?.[0];
         if (referenceFile) {
             const uploadForm = new FormData();
             uploadForm.append("file", referenceFile);
@@ -688,6 +689,9 @@ async function generateMusic() {
         }
         if (data?.success === false) {
             throw new Error(getErrorMessage(data, "A API não conseguiu aceitar o pedido."));
+        }
+        if (data?.notice) {
+            showToast(data.notice, "warning");
         }
 
         const songId = data.song_id || data.id;
