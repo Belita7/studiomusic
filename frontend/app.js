@@ -547,6 +547,7 @@ function showGenerationStatus(title, message, visible = true) {
 
     if (statusMessage) {
         statusMessage.textContent = message;
+        statusMessage.style.whiteSpace = "pre-line";
     }
 
     generationStatus.classList.toggle("hidden", !visible);
