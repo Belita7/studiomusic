@@ -989,9 +989,18 @@ async function handleDownload(event) {
 
     const url = downloadBtn.dataset.url;
     const filename = downloadBtn.dataset.filename || "StudioMusic.mp3";
+    const songId = Number(activePlayback?.songId);
+    const token = localStorage.getItem("access_token");
+    const downloadUrl = Number.isSafeInteger(songId) && songId > 0
+        ? `${API_BASE_URL}/api/music/${songId}/download`
+        : url;
 
     try {
-        const response = await fetch(url);
+        const response = await fetch(downloadUrl, {
+            headers: Number.isSafeInteger(songId) && songId > 0 && token
+                ? { Authorization: `Bearer ${token}` }
+                : {}
+        });
 
         if (!response.ok) {
             throw new Error(`Erro HTTP ${response.status}`);
@@ -1009,12 +1018,11 @@ async function handleDownload(event) {
         document.body.appendChild(link);
         link.click();
         link.remove();
-
         setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 
     } catch (error) {
         console.error("Erro no download:", error);
-        window.open(url, "_blank", "noopener,noreferrer");
+        showToast("Não foi possível preparar o download com o título e os metadados. Tenta novamente.", "error");
     }
 }
 
@@ -1228,15 +1236,15 @@ function createSongCard(song) {
                                 <span class="material-icons">play_arrow</span>
                             </button>
 
-                            <a
+                            <button
+                                type="button"
                                 class="icon-button"
                                 title="Baixar"
                                 aria-label="Baixar música"
-                                href="${escapeAttribute(resolveAudioUrl(audioUrl))}"
-                                download
+                                onclick="downloadAudio('${encodeURIComponent(audioUrl)}','${encodeURIComponent(title)}',${validSongId ? songId : "null"})"
                             >
                                 <span class="material-icons">download</span>
-                            </a>
+                            </button>
                         `
                         : ""
                 }
@@ -2095,7 +2103,7 @@ function renderCommunitySongs() {
 
         if (downloadButton && audioUrl) {
             downloadButton.addEventListener("click", () => {
-                downloadAudio(audioUrl, title);
+                downloadAudio(encodeURIComponent(audioUrl), encodeURIComponent(title), songId);
             });
         }
 
@@ -2112,16 +2120,27 @@ function renderCommunitySongs() {
    DOWNLOAD DE ÁUDIO
    ============================================================ */
 
-async function downloadAudio(url, title = "StudioMusic") {
-    const finalUrl = resolveAudioUrl(url);
+async function downloadAudio(encodedUrl, encodedTitle = "StudioMusic", songId = null) {
+    const finalUrl = resolveAudioUrl(decodeURIComponent(encodedUrl || ""));
+    const title = decodeURIComponent(encodedTitle || "StudioMusic");
 
     if (!finalUrl) {
         showToast("O endereço do áudio não é válido.", "error");
         return;
     }
 
+    const validSongId = Number.isSafeInteger(Number(songId)) && Number(songId) > 0;
+    const token = localStorage.getItem("access_token");
+    const downloadUrl = validSongId
+        ? `${API_BASE_URL}/api/music/${Number(songId)}/download`
+        : finalUrl;
+
     try {
-        const response = await fetch(finalUrl);
+        const response = await fetch(downloadUrl, {
+            headers: validSongId && token
+                ? { Authorization: `Bearer ${token}` }
+                : {}
+        });
 
         if (!response.ok) {
             throw new Error(`Erro HTTP ${response.status}`);
@@ -2130,7 +2149,6 @@ async function downloadAudio(url, title = "StudioMusic") {
         const blob = await response.blob();
         const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
-
         const filename = sanitizeFilename(title) || "StudioMusic";
 
         link.href = blobUrl;
@@ -2141,13 +2159,11 @@ async function downloadAudio(url, title = "StudioMusic") {
         document.body.appendChild(link);
         link.click();
         link.remove();
-
         setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
 
     } catch (error) {
-        console.error("Download direto falhou:", error);
-
-        window.open(finalUrl, "_blank", "noopener,noreferrer");
+        console.error("Download preparado falhou:", error);
+        showToast("Não foi possível descarregar a música com os metadados da plataforma.", "error");
     }
 }
 
