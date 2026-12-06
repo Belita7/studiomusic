@@ -3506,7 +3506,7 @@ def serve_audio(
     # O nome enviado no Content-Disposition usa o título da música,
     # mantendo a extensão real do ficheiro.
     import re
-    safe_title = re.sub(r'[<>:"/\\\\|?*]+', "", download_title)
+    safe_title = re.sub(r'[<>:"/\\|?*]+', "", download_title)
     safe_title = re.sub(r"\s+", " ", safe_title).strip()[:120]
     if not safe_title:
         safe_title = "Música StudioMusic.AI"
@@ -3996,8 +3996,8 @@ def download_user_music(
     title = str(song.get("title") or "Música StudioMusic.AI").strip()
     description = str(song.get("description") or song.get("prompt") or "Música criada com StudioMusic.AI.").strip()
     import re
-    safe_title = re.sub(r'[<>:"/\\\\|?*]+', "", title)
-    safe_title = re.sub(r"\\s+", " ", safe_title).strip()[:120] or "Música StudioMusic.AI"
+    safe_title = re.sub(r'[<>:"/\\|?*]+', "", title)
+    safe_title = re.sub(r"\s+", " ", safe_title).strip()[:120] or "Música StudioMusic.AI"
 
     audio_file = song.get("audio_file")
     if audio_file:
