@@ -3507,7 +3507,7 @@ def serve_audio(
     # mantendo a extensão real do ficheiro.
     import re
     safe_title = re.sub(r'[<>:"/\\\\|?*]+', "", download_title)
-    safe_title = re.sub(r"\\s+", " ", safe_title).strip()[:120]
+    safe_title = re.sub(r"\s+", " ", safe_title).strip()[:120]
     if not safe_title:
         safe_title = "Música StudioMusic.AI"
     download_filename = f"{safe_title}{file_path.suffix or '.mp3'}"
