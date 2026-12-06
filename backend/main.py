@@ -2227,7 +2227,8 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     reference_id = (data.source_reference_id or "").strip()
     if data.source_url and not reference_id:
         raise HTTPException(status_code=400, detail="O áudio precisa de ser enviado primeiro para /api/music/upload-source.")
-    if not (prompt or lyrics):        raise HTTPException(status_code=400, detail="Indique uma descrição ou forneça a letra da música.")
+    if not (prompt or lyrics or reference_id):
+        raise HTTPException(status_code=400, detail="Indique uma descrição, forneça a letra ou carregue um áudio de referência.")
     if len(prompt) > 1024 or len(style) > 1024:
         raise HTTPException(status_code=400, detail="A descrição musical da Mureka não pode ultrapassar 1024 caracteres.")
     if data.vocal_gender not in {None, "m", "f", "male", "female"}:
@@ -2245,36 +2246,50 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     gender = {"m": "male", "f": "female"}.get(data.vocal_gender, data.vocal_gender)
     music_prompt = ", ".join(part for part in (prompt, style) if part)[:1024]
 
+    generation_notice = None
+
     if data.instrumental:
         endpoint = "/v1/instrumental/generate"
-        payload = {"model": model, "prompt": music_prompt, "n": 1}
-        if model == "mureka-9.5" and data.duration and not reference_id:
-            payload["duration"] = max(120, min(300, int(data.duration)))
         if reference_id:
+            # A API oficial da Mureka não permite combinar instrumental_id com prompt.
+            # A referência é, portanto, o único controlo musical nesta modalidade.
             payload = {"model": model, "instrumental_id": reference_id, "n": 1}
+            if music_prompt:
+                generation_notice = "A Mureka utilizou o áudio de referência como controlo musical. O prompt escrito não foi combinado porque a API não permite essa combinação."
+        else:
+            payload = {"model": model, "prompt": music_prompt, "n": 1}
+            if model == "mureka-9.5" and data.duration:
+                payload["duration"] = max(120, min(300, int(data.duration)))
     elif lyrics:
         endpoint = "/v1/song/generate"
         payload = {"model": model, "lyrics": lyrics, "n": 1}
-        if music_prompt:
+        if reference_id:
+            # Para preservar o estilo do áudio, enviamos lyrics + reference_id.
+            # A API não documenta prompt + reference_id como combinação suportada.
+            payload["reference_id"] = reference_id
+            if music_prompt:
+                generation_notice = "A Mureka utilizou o áudio de referência para orientar o estilo. O prompt escrito não foi combinado porque a API não documenta essa combinação."
+        elif music_prompt:
             payload["prompt"] = music_prompt
         if gender:
             payload["gender"] = gender
         if vocal_id:
             payload["vocal_id"] = vocal_id
-        if reference_id:
-            payload["reference_id"] = reference_id
-        elif model == "mureka-9.5" and data.duration:
+        if not reference_id and model == "mureka-9.5" and data.duration:
             payload["duration"] = max(120, min(300, int(data.duration)))
     else:
+        if reference_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Para gerar uma música com voz usando áudio de referência, forneça também a letra. A Mureka exige letra neste modo."
+            )
         endpoint = "/v1/song/easy-generate"
         payload = {"model": model, "prompt": music_prompt, "n": 1}
         if gender:
             payload["gender"] = gender
         if vocal_id:
             payload["vocal_id"] = vocal_id
-        if reference_id:
-            payload["reference_id"] = reference_id
-        elif model == "mureka-9.5" and data.duration:
+        if model == "mureka-9.5" and data.duration:
             payload["duration"] = max(120, min(300, int(data.duration)))
 
     title = (data.title or "Nova música StudioMusic.AI").strip()[:100]
@@ -2346,6 +2361,7 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         update_song(song_id=song_id, task_id=str(generation_id), generation_json=json.dumps(generation_json))
         return {"success": True, "song_id": song_id, "generation_id": str(generation_id),
                 "status": result.get("status", "queued"), "provider": "mureka",
+                "notice": generation_notice,
                 "message": "Pedido aceite pela Mureka. Consulte o estado para acompanhar a geração."}
     except HTTPException:
         raise
