@@ -2313,3 +2313,53 @@ select option {
 /* Comunidade persistente dentro da navegação SPA */
 .community-embed-frame { display:block; width:100%; height:calc(100vh - 155px); min-height:680px; border:0; border-radius:14px; background:#0b0e14; }
 @media(max-width:768px) { .community-embed-frame { height:calc(100dvh - 135px); min-height:620px; } }
+
+
+/* ============================================================
+   PLAYER GLOBAL FIXO
+============================================================ */
+.global-music-player{position:fixed;left:0;right:0;bottom:0;z-index:1800;background:rgba(16,19,26,.98);border-top:1px solid #343b49;box-shadow:0 -10px 35px rgba(0,0,0,.35);backdrop-filter:blur(16px);padding:10px 18px calc(10px + env(safe-area-inset-bottom));}
+.global-music-player.hidden{display:none!important}
+.global-player-main{max-width:1500px;margin:0 auto;display:grid;grid-template-columns:minmax(170px,1fr) minmax(280px,1.5fr) minmax(170px,1fr);align-items:center;gap:22px}
+.global-player-track{display:flex;align-items:center;gap:11px;min-width:0}
+.global-player-cover{width:48px;height:48px;flex:0 0 48px;border-radius:9px;background:#252b36;display:grid;place-items:center;color:var(--accent);overflow:hidden}
+.global-player-cover img{width:100%;height:100%;object-fit:cover}
+.global-player-meta{min-width:0;display:flex;flex-direction:column;gap:4px}
+.global-player-meta strong,.global-player-meta small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.global-player-meta strong{font-size:13px;color:#fff}.global-player-meta small{font-size:11px;color:var(--text-muted)}
+.global-player-center{min-width:0}
+.global-player-buttons{display:flex;align-items:center;justify-content:center;gap:7px}
+.global-player-buttons button,.global-player-extras button,.global-queue-heading button{width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:transparent;color:#c4c9d2}
+.global-player-buttons button:hover,.global-player-extras button:hover,.global-queue-heading button:hover{color:var(--accent);background:#252b36}
+.global-player-buttons button.active{color:var(--accent)}
+.global-player-buttons .global-play-button{width:40px;height:40px;background:var(--accent);color:#fff}
+.global-player-buttons .global-play-button:hover{background:var(--accent-hover);color:#fff}
+.global-player-timeline{display:flex;align-items:center;gap:9px;margin-top:5px;color:var(--text-muted);font-size:10px}
+.global-player-timeline input,.global-player-extras input{accent-color:var(--accent);min-width:0;cursor:pointer}
+.global-player-timeline input{flex:1}
+.global-player-extras{display:flex;align-items:center;justify-content:flex-end;gap:9px;color:#c4c9d2}
+.global-player-extras input{width:85px}
+.global-volume-icon{font-size:19px}
+.global-queue-panel{max-width:1500px;margin:10px auto 0;padding:12px;border:1px solid var(--border);border-radius:12px;background:#10131a}
+.global-queue-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.global-queue-heading strong{font-size:13px}.global-queue-list{max-height:180px;overflow:auto}
+.global-queue-track{width:100%;display:flex;align-items:center;gap:10px;text-align:left;padding:9px;border-radius:8px;background:transparent;color:#fff}
+.global-queue-track:hover,.global-queue-track.current{background:#252b36}
+.global-queue-track>.material-icons{color:var(--accent)}
+.global-queue-track>span:nth-child(2){display:flex;flex-direction:column;min-width:0;flex:1;gap:3px}
+.global-queue-track strong{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.global-queue-track small,.global-queue-empty{font-size:11px;color:var(--text-muted)}
+.global-queue-empty{padding:8px}
+body{padding-bottom:90px}
+@media(max-width:760px){
+ .global-music-player{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+ .global-player-main{grid-template-columns:1fr auto;gap:7px 10px}
+ .global-player-track{grid-column:1;grid-row:1}
+ .global-player-center{grid-column:1/-1;grid-row:2}
+ .global-player-extras{grid-column:2;grid-row:1;gap:4px}
+ .global-player-extras input,.global-volume-icon{display:none}
+ .global-player-buttons{gap:2px}
+ .global-player-buttons button{width:32px;height:32px}
+ .global-player-buttons .global-play-button{width:38px;height:38px}
+ body{padding-bottom:145px}
+}
