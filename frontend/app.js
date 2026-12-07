@@ -985,9 +985,8 @@ function getErrorMessage(data, fallback = "Ocorreu um erro.") {
 async function handleDownload(event) {
     event?.preventDefault();
 
-    // O player global e o player antigo partilham a mesma faixa activa.
-    // Usar activePlayback como fonte principal evita depender de um botão
-    // antigo que pode estar oculto ou ainda não ter recebido os seus dados.
+    // O player global e o player clássico usam exactamente o mesmo fluxo
+    // de download utilizado nos cartões de Minhas músicas.
     const url = activePlayback?.url || downloadBtn?.dataset.url || audioPlayer?.currentSrc || audioPlayer?.src || "";
     if (!url) {
         showToast("Primeiro reproduz ou selecciona uma música para descarregar.", "warning");
@@ -995,63 +994,15 @@ async function handleDownload(event) {
     }
 
     const title = activePlayback?.title || playerTitle?.textContent || "Música StudioMusic.AI";
-    const safeName = sanitizeFilename(title) || "StudioMusic";
-    const songId = Number(activePlayback?.songId);
-    const hasSongId = Number.isSafeInteger(songId) && songId > 0;
-    const token = localStorage.getItem("access_token");
-    const downloadUrl = hasSongId
-        ? `${API_BASE_URL}/api/music/${songId}/download`
-        : url;
+    const rawSongId = activePlayback?.songId || audioPlayer?.dataset?.songId || null;
+    const songId = Number(rawSongId);
+    const validSongId = Number.isSafeInteger(songId) && songId > 0 ? songId : null;
 
-    try {
-        const response = await fetch(downloadUrl, {
-            method: "GET",
-            headers: hasSongId && token ? { Authorization: `Bearer ${token}` } : {},
-            cache: "no-store"
-        });
-
-        if (!response.ok) {
-            let detail = "";
-            try {
-                const data = await response.clone().json();
-                detail = data.detail || data.message || "";
-            } catch (_) {}
-            throw new Error(detail || `O servidor recusou o download (HTTP ${response.status}).`);
-        }
-
-        const contentType = (response.headers.get("content-type") || "").toLowerCase();
-        if (contentType.includes("application/json") || contentType.includes("text/html")) {
-            throw new Error("O servidor não devolveu um ficheiro de áudio válido.");
-        }
-
-        const blob = await response.blob();
-        if (!blob.size) throw new Error("O ficheiro recebido está vazio.");
-
-        // Preserva a extensão real quando o servidor a indicar; caso contrário,
-        // usa MP3, que é o formato habitual das músicas geradas.
-        const disposition = response.headers.get("content-disposition") || "";
-        const serverName = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
-        const serverFilename = serverName ? decodeURIComponent(serverName[1] || serverName[2] || "") : "";
-        const extensionMatch = (serverFilename || new URL(url, window.location.href).pathname).match(/\.(mp3|wav|m4a|ogg|flac)(?:$|[?#])/i);
-        const extension = extensionMatch ? extensionMatch[1].toLowerCase() : "mp3";
-        const filename = safeName.toLowerCase().endsWith(`.${extension}`)
-            ? safeName
-            : `${safeName}.${extension}`;
-
-        const blobUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = blobUrl;
-        link.download = filename;
-        link.style.display = "none";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-        showToast("Download iniciado: " + filename, "success");
-    } catch (error) {
-        console.error("Erro no download da música:", error);
-        showToast(error.message || "Não foi possível descarregar esta música. Tenta novamente.", "error");
-    }
+    await downloadAudio(
+        encodeURIComponent(url),
+        encodeURIComponent(title),
+        validSongId
+    );
 }
 
 
