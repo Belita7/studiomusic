@@ -2154,52 +2154,83 @@ function renderCommunitySongs() {
    ============================================================ */
 
 async function downloadAudio(encodedUrl, encodedTitle = "StudioMusic", songId = null) {
-    const finalUrl = resolveAudioUrl(decodeURIComponent(encodedUrl || ""));
-    const title = decodeURIComponent(encodedTitle || "StudioMusic");
-
-    if (!finalUrl) {
-        showToast("O endereço do áudio não é válido.", "error");
-        return;
-    }
-
-    const validSongId = Number.isSafeInteger(Number(songId)) && Number(songId) > 0;
-    const token = localStorage.getItem("access_token");
-    const downloadUrl = validSongId
-        ? `${API_BASE_URL}/api/music/${Number(songId)}/download`
-        : finalUrl;
+    let finalUrl = "";
+    let title = "StudioMusic";
 
     try {
+        // Os botões de Minhas músicas enviam valores codificados pelo HTML.
+        // Aceita também valores já descodificados para evitar falhas por dupla codificação.
+        try { finalUrl = decodeURIComponent(String(encodedUrl || "")); }
+        catch (_) { finalUrl = String(encodedUrl || ""); }
+        try { title = decodeURIComponent(String(encodedTitle || "StudioMusic")); }
+        catch (_) { title = String(encodedTitle || "StudioMusic"); }
+
+        finalUrl = resolveAudioUrl(finalUrl);
+        if (!finalUrl) throw new Error("O endereço do áudio desta música não está disponível.");
+
+        const numericSongId = Number(songId);
+        const hasSongId = Number.isSafeInteger(numericSongId) && numericSongId > 0;
+        const token = localStorage.getItem("access_token");
+        if (hasSongId && !token) throw new Error("A tua sessão expirou. Inicia sessão novamente para descarregar esta música.");
+
+        const downloadUrl = hasSongId
+            ? `${API_BASE_URL}/api/music/${numericSongId}/download`
+            : finalUrl;
+
         const response = await fetch(downloadUrl, {
-            headers: validSongId && token
-                ? { Authorization: `Bearer ${token}` }
-                : {}
+            method: "GET",
+            headers: hasSongId ? { Authorization: `Bearer ${token}` } : {},
+            cache: "no-store"
         });
 
         if (!response.ok) {
-            throw new Error(`Erro HTTP ${response.status}`);
+            let detail = "";
+            try {
+                const data = await response.clone().json();
+                detail = data.detail || data.message || "";
+            } catch (_) {}
+            throw new Error(detail || `Não foi possível descarregar a música (HTTP ${response.status}).`);
+        }
+
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (contentType.includes("application/json") || contentType.includes("text/html")) {
+            throw new Error("O servidor respondeu, mas não enviou um ficheiro de áudio.");
         }
 
         const blob = await response.blob();
+        if (!blob.size) throw new Error("O ficheiro de áudio recebido está vazio.");
+
+        const safeTitle = sanitizeFilename(title) || "StudioMusic";
+        const disposition = response.headers.get("content-disposition") || "";
+        const nameMatch = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+        let serverFilename = "";
+        if (nameMatch) {
+            try { serverFilename = decodeURIComponent(nameMatch[1] || nameMatch[2] || ""); }
+            catch (_) { serverFilename = nameMatch[2] || ""; }
+        }
+
+        const extensionSource = serverFilename || new URL(finalUrl, window.location.href).pathname;
+        const extensionMatch = extensionSource.match(/\.(mp3|wav|m4a|ogg|flac)(?:$|[?#])/i);
+        const extension = extensionMatch ? extensionMatch[1].toLowerCase() : "mp3";
+        const filename = safeTitle.toLowerCase().endsWith(`.${extension}`)
+            ? safeTitle
+            : `${safeTitle}.${extension}`;
+
         const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        const filename = sanitizeFilename(title) || "StudioMusic";
-
         link.href = blobUrl;
-        link.download = filename.toLowerCase().endsWith(".mp3")
-            ? filename
-            : `${filename}.mp3`;
-
+        link.download = filename;
+        link.style.display = "none";
         document.body.appendChild(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+        showToast("Download iniciado: " + filename, "success");
     } catch (error) {
-        console.error("Download preparado falhou:", error);
-        showToast("Não foi possível descarregar a música com os metadados da plataforma.", "error");
+        console.error("Erro ao descarregar música de Minhas músicas:", error);
+        showToast(error.message || "Não foi possível descarregar esta música. Tenta novamente.", "error");
     }
 }
-
 
 /* ============================================================
    MINHA VOZ — SELECIONAR E PRÉ-VISUALIZAR ÁUDIO
