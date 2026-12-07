@@ -1382,22 +1382,27 @@ async function playSong(encodedUrl, encodedTitle, encodedCover = "", songId = nu
     const url = decodeURIComponent(encodedUrl);
     const title = decodeURIComponent(encodedTitle);
     const coverUrl = encodedCover ? decodeURIComponent(encodedCover) : "";
-
     const finalUrl = resolveAudioUrl(url);
-    activePlayback = {
-        songId: Number(songId) > 0 ? Number(songId) : null,
-        title,
-        url: finalUrl,
-        coverUrl
-    };
+    const numericId = Number(songId) > 0 ? Number(songId) : null;
 
-    showPlayer(title, finalUrl);
-
-    if (audioPlayer) {
-        audioPlayer.play().catch(() => {
-            console.log("Autoplay bloqueado pelo navegador.");
-        });
+    globalPlaybackQueue = allSongs.filter(song => getPlayableSongUrl(song));
+    globalQueueIndex = globalPlaybackQueue.findIndex(song =>
+        numericId && Number(song.id ?? song.song_id) === numericId
+    );
+    if (globalQueueIndex < 0) {
+        globalPlaybackQueue = [{
+            id: numericId,
+            title,
+            audio_url: finalUrl,
+            cover_url: coverUrl,
+            artist: getCurrentArtistName()
+        }];
+        globalQueueIndex = 0;
     }
+
+    activePlayback = { songId: numericId, title, url: finalUrl, coverUrl };
+    showPlayer(title, finalUrl);
+    if (audioPlayer) audioPlayer.play().catch(() => console.log("Autoplay bloqueado pelo navegador."));
 }
 
 
@@ -3463,4 +3468,170 @@ async function downloadP2PProof(paymentId) {
         if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.detail||"Não foi possível abrir o comprovativo.");}
         const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`comprovativo-${paymentId}`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
     }catch(error){alert(error.message||"Erro ao descarregar comprovativo.");}
+}
+
+
+/* ============================================================
+   PLAYER GLOBAL — CONTROLOS E PLAYLIST
+   ============================================================ */
+let globalPlaybackQueue = [];
+let globalQueueIndex = -1;
+let globalRepeatMode = "off";
+let globalShuffle = false;
+
+function getCurrentArtistName() {
+    try {
+        const user = JSON.parse(localStorage.getItem("user") || "{}");
+        return user.artist_name || user.artist || user.username || user.name || "Artista StudioMusic";
+    } catch { return "Artista StudioMusic"; }
+}
+
+function getPlayableSongUrl(song) {
+    const raw = song?.audio_url || song?.audioUrl || song?.url || song?.file_url || song?.fileUrl || "";
+    return raw ? resolveAudioUrl(raw) : "";
+}
+
+function formatPlayerTime(value) {
+    if (!Number.isFinite(value) || value < 0) return "0:00";
+    const seconds = Math.floor(value);
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+function initializeGlobalPlayer() {
+    const $ = id => document.getElementById(id);
+    const required = ["globalMusicPlayer","globalPlayBtn","globalPrevBtn","globalNextBtn","globalSeek"];
+    if (!required.every(id => $(id))) return;
+
+    $("globalPlayBtn").addEventListener("click", () => {
+        if (!audioPlayer?.src) return;
+        if (audioPlayer.paused) audioPlayer.play().catch(() => showToast("Não foi possível iniciar a reprodução.", "error"));
+        else audioPlayer.pause();
+    });
+    $("globalPrevBtn").addEventListener("click", () => playGlobalQueue(-1));
+    $("globalNextBtn").addEventListener("click", () => playGlobalQueue(1));
+    $("globalBackBtn").addEventListener("click", () => { if (audioPlayer) audioPlayer.currentTime = Math.max(0, audioPlayer.currentTime - 10); });
+    $("globalForwardBtn").addEventListener("click", () => { if (audioPlayer && Number.isFinite(audioPlayer.duration)) audioPlayer.currentTime = Math.min(audioPlayer.duration, audioPlayer.currentTime + 10); });
+    $("globalRepeatBtn").addEventListener("click", () => {
+        globalRepeatMode = globalRepeatMode === "off" ? "all" : globalRepeatMode === "all" ? "one" : "off";
+        updateGlobalRepeatButton();
+    });
+    $("globalShuffleBtn").addEventListener("click", () => {
+        globalShuffle = !globalShuffle;
+        $("globalShuffleBtn").classList.toggle("active", globalShuffle);
+        showToast(globalShuffle ? "Reprodução aleatória activada." : "Reprodução aleatória desactivada.");
+    });
+    $("globalQueueBtn").addEventListener("click", () => {
+        $("globalQueuePanel").classList.toggle("hidden");
+        renderGlobalQueue();
+    });
+    $("globalQueueClose").addEventListener("click", () => $("globalQueuePanel").classList.add("hidden"));
+    $("globalVolume").addEventListener("input", event => { if (audioPlayer) audioPlayer.volume = Number(event.target.value); });
+    $("globalSeek").addEventListener("input", event => {
+        if (audioPlayer && Number.isFinite(audioPlayer.duration)) audioPlayer.currentTime = audioPlayer.duration * Number(event.target.value) / 1000;
+    });
+    $("globalDownloadBtn").addEventListener("click", () => handleDownload());
+
+    if (audioPlayer) {
+        audioPlayer.addEventListener("play", updateGlobalPlayerUI);
+        audioPlayer.addEventListener("pause", updateGlobalPlayerUI);
+        audioPlayer.addEventListener("timeupdate", updateGlobalTimeline);
+        audioPlayer.addEventListener("loadedmetadata", updateGlobalTimeline);
+        audioPlayer.addEventListener("ended", handleGlobalTrackEnded);
+    }
+    updateGlobalRepeatButton();
+}
+
+function updateGlobalPlayerUI() {
+    const dock = document.getElementById("globalMusicPlayer");
+    if (!dock || !activePlayback) return;
+    dock.classList.remove("hidden");
+    document.getElementById("globalPlayerTitle").textContent = activePlayback.title || "Música StudioMusic.AI";
+    document.getElementById("globalPlayerArtist").textContent = getCurrentArtistName();
+    const cover = document.getElementById("globalPlayerCover");
+    if (cover) {
+        cover.innerHTML = activePlayback.coverUrl
+            ? '<img src="' + escapeAttribute(resolveAudioUrl(activePlayback.coverUrl)) + '" alt="">'
+            : '<span class="material-icons">music_note</span>';
+    }
+    const play = document.getElementById("globalPlayBtn");
+    if (play) {
+        play.innerHTML = '<span class="material-icons">' + (audioPlayer && !audioPlayer.paused ? "pause" : "play_arrow") + '</span>';
+        play.title = audioPlayer && !audioPlayer.paused ? "Pausar" : "Reproduzir";
+    }
+    updateGlobalTimeline();
+    renderGlobalQueue();
+}
+
+function updateGlobalTimeline() {
+    if (!audioPlayer) return;
+    const current = document.getElementById("globalCurrentTime");
+    const duration = document.getElementById("globalDuration");
+    const seek = document.getElementById("globalSeek");
+    if (current) current.textContent = formatPlayerTime(audioPlayer.currentTime);
+    if (duration) duration.textContent = formatPlayerTime(audioPlayer.duration);
+    if (seek) seek.value = Number.isFinite(audioPlayer.duration) && audioPlayer.duration > 0
+        ? String(Math.round(audioPlayer.currentTime / audioPlayer.duration * 1000)) : "0";
+}
+
+function updateGlobalRepeatButton() {
+    const button = document.getElementById("globalRepeatBtn");
+    if (!button) return;
+    const icon = globalRepeatMode === "one" ? "repeat_one" : "repeat";
+    button.innerHTML = '<span class="material-icons">' + icon + '</span>';
+    button.classList.toggle("active", globalRepeatMode !== "off");
+    button.title = globalRepeatMode === "off" ? "Repetição desligada" : globalRepeatMode === "all" ? "Repetir todas" : "Repetir música actual";
+}
+
+function renderGlobalQueue() {
+    const list = document.getElementById("globalQueueList");
+    if (!list) return;
+    if (!globalPlaybackQueue.length) {
+        list.innerHTML = '<p class="global-queue-empty">A playlist está vazia.</p>';
+        return;
+    }
+    list.innerHTML = globalPlaybackQueue.map((song, index) => {
+        const title = song.title || song.name || "Minha música";
+        const artist = song.artist || getCurrentArtistName();
+        return '<button type="button" class="global-queue-track ' + (index === globalQueueIndex ? "current" : "") + '" data-queue-index="' + index + '">' +
+            '<span class="material-icons">music_note</span><span><strong>' + escapeHtml(title) + '</strong><small>' + escapeHtml(artist) + '</small></span>' +
+            (index === globalQueueIndex ? '<span class="material-icons">graphic_eq</span>' : '') + '</button>';
+    }).join("");
+    list.querySelectorAll("[data-queue-index]").forEach(button => {
+        button.addEventListener("click", () => playGlobalQueue(Number(button.dataset.queueIndex), true));
+    });
+}
+
+function playGlobalQueue(direction, exact = false) {
+    if (!globalPlaybackQueue.length) return;
+    let nextIndex;
+    if (exact) nextIndex = direction;
+    else if (globalShuffle && globalPlaybackQueue.length > 1) {
+        do { nextIndex = Math.floor(Math.random() * globalPlaybackQueue.length); }
+        while (nextIndex === globalQueueIndex);
+    } else nextIndex = (globalQueueIndex + direction + globalPlaybackQueue.length) % globalPlaybackQueue.length;
+
+    globalQueueIndex = nextIndex;
+    const song = globalPlaybackQueue[nextIndex];
+    const url = getPlayableSongUrl(song);
+    if (!url) return;
+    const title = song.title || song.name || "Minha música StudioMusic.AI";
+    const coverUrl = song.cover_url || song.coverUrl || "";
+    const songId = Number(song.id ?? song.song_id) || null;
+    activePlayback = { songId, title, url, coverUrl };
+    showPlayer(title, url, song.duration || "");
+    if (audioPlayer) audioPlayer.play().catch(() => showToast("Toque em reproduzir para iniciar a música.", "info"));
+    updateGlobalPlayerUI();
+}
+
+function handleGlobalTrackEnded() {
+    if (globalRepeatMode === "one") {
+        if (audioPlayer) { audioPlayer.currentTime = 0; audioPlayer.play().catch(() => {}); }
+        return;
+    }
+    if (!globalPlaybackQueue.length) return;
+    if (globalQueueIndex < globalPlaybackQueue.length - 1 || globalRepeatMode === "all" || globalShuffle) {
+        playGlobalQueue(globalShuffle ? 1 : 1);
+    } else {
+        updateGlobalPlayerUI();
+    }
 }
