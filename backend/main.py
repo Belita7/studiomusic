@@ -2352,6 +2352,22 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
 
     title = (data.title or "Nova música StudioMusic.AI").strip()[:100]
 
+    # Diagnóstico seguro: regista apenas metadados do pedido, nunca a letra,
+    # o prompt completo, ficheiros de áudio ou credenciais.
+    logger.info(
+        "Music generation prepared: provider=%s user_id=%s model=%s endpoint=%s "
+        "instrumental=%s lyrics_chars=%s has_reference=%s has_vocal_id=%s payload_fields=%s",
+        "mock" if MUSIC_MOCK_MODE else "mureka",
+        user.get("id"),
+        model,
+        endpoint,
+        bool(data.instrumental),
+        len(lyrics),
+        bool(reference_id),
+        bool(vocal_id),
+        sorted(payload.keys())
+    )
+
     if MUSIC_MOCK_MODE:
         # Diagnóstico detalhado para administradores: mostra exactamente os dados
         # preparados para a Mureka, sem executar a chamada nem consumir créditos.
@@ -2468,6 +2484,12 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
             result = response.json()
         except ValueError:
             result = {"message": response.text[:1000]}
+        logger.info(
+            "Mureka generation response: http_status=%s response_keys=%s has_task_id=%s",
+            response.status_code,
+            sorted(result.keys()) if isinstance(result, dict) else [],
+            bool(isinstance(result, dict) and (result.get("id") or result.get("task_id") or result.get("generation_id")))
+        )
         if response.status_code not in {200, 201, 202}:
             update_song(song_id=song_id, status="failed", error_message=str(result)[:2000])
             if credit_lot_id is not None:
