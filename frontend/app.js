@@ -84,6 +84,7 @@ let activePlayback = null;
 document.addEventListener("DOMContentLoaded", () => {
     initializeElements();
     initializeEvents();
+    initializeGlobalPlayer();
 
     updatePromptCounter();
 
@@ -883,6 +884,8 @@ function showPlayer(title, url, duration = "") {
     }
 
     audioPlayerContainer.classList.remove("hidden");
+
+    if (typeof updateGlobalPlayerUI === "function") updateGlobalPlayerUI();
 
     setTimeout(() => {
         audioPlayerContainer.scrollIntoView({
