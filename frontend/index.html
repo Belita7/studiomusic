@@ -717,6 +717,34 @@
     <!-- =========================================================
          TOAST
     ========================================================== -->
+    <!-- PLAYER GLOBAL STUDIO MUSIC -->
+    <section id="globalMusicPlayer" class="global-music-player hidden" aria-label="Leitor de música">
+        <div class="global-player-main">
+            <div class="global-player-track">
+                <div class="global-player-cover" id="globalPlayerCover"><span class="material-icons">music_note</span></div>
+                <div class="global-player-meta"><strong id="globalPlayerTitle">Nenhuma música seleccionada</strong><small id="globalPlayerArtist">StudioMusic.AI</small></div>
+            </div>
+            <div class="global-player-center">
+                <div class="global-player-buttons">
+                    <button type="button" id="globalShuffleBtn" title="Aleatório" aria-label="Aleatório"><span class="material-icons">shuffle</span></button>
+                    <button type="button" id="globalPrevBtn" title="Música anterior" aria-label="Música anterior"><span class="material-icons">skip_previous</span></button>
+                    <button type="button" id="globalBackBtn" title="Recuar 10 segundos" aria-label="Recuar 10 segundos"><span class="material-icons">replay_10</span></button>
+                    <button type="button" id="globalPlayBtn" class="global-play-button" title="Reproduzir" aria-label="Reproduzir"><span class="material-icons">play_arrow</span></button>
+                    <button type="button" id="globalForwardBtn" title="Avançar 10 segundos" aria-label="Avançar 10 segundos"><span class="material-icons">forward_10</span></button>
+                    <button type="button" id="globalNextBtn" title="Próxima música" aria-label="Próxima música"><span class="material-icons">skip_next</span></button>
+                    <button type="button" id="globalRepeatBtn" title="Repetição desligada" aria-label="Alternar repetição"><span class="material-icons">repeat</span></button>
+                </div>
+                <div class="global-player-timeline"><span id="globalCurrentTime">0:00</span><input id="globalSeek" type="range" min="0" max="1000" value="0" aria-label="Progresso da música"><span id="globalDuration">0:00</span></div>
+            </div>
+            <div class="global-player-extras">
+                <button type="button" id="globalQueueBtn" title="Abrir playlist" aria-label="Abrir playlist"><span class="material-icons">queue_music</span></button>
+                <button type="button" id="globalDownloadBtn" title="Descarregar música" aria-label="Descarregar música"><span class="material-icons">download</span></button>
+                <span class="material-icons global-volume-icon">volume_up</span><input id="globalVolume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+            </div>
+        </div>
+        <div id="globalQueuePanel" class="global-queue-panel hidden"><div class="global-queue-heading"><strong>Fila de reprodução</strong><button type="button" id="globalQueueClose" aria-label="Fechar playlist"><span class="material-icons">close</span></button></div><div id="globalQueueList" class="global-queue-list"></div></div>
+    </section>
+
     <div
         id="toast"
         class="toast"
