@@ -596,6 +596,14 @@ class GenerateMusicRequest(BaseModel):
     weirdness: Optional[float] = Field(default=None, ge=0, le=1)
 
 
+class MusicHubAnalyticsEvent(BaseModel):
+    visitor_id: str = Field(min_length=16, max_length=80, pattern="^[A-Za-z0-9._-]+$")
+    event_type: str = Field(pattern="^(page_view|play_start)$")
+    source: str = Field(default="hub", pattern="^(hub|app)$")
+    page: str = Field(default="/music-hub.html", max_length=180)
+    song_id: Optional[int] = Field(default=None, gt=0)
+
+
 class PublishRequest(BaseModel):
 
     is_public: bool = True
@@ -4410,6 +4418,159 @@ def admin_set_public(
 
 
 # ============================================================
+# MUSIC HUB — CATÁLOGO PÚBLICO E ESTATÍSTICAS DE VISITA
+# ============================================================
+
+@app.get("/api/music-hub/catalog")
+def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
+    """Catálogo público: músicas públicas e concluídas do StudioMusic.AI."""
+    songs = get_public_songs(limit=limit) or []
+    items = []
+    for song in songs:
+        item = serialize_song(song, user=None, include_private_access=False)
+        if song.get("audio_file"):
+            item["audio_url"] = f"/api/music-hub/audio/{int(song['id'])}"
+        item["source"] = "studiomusic"
+        item["download_allowed"] = False
+        items.append(item)
+    return {"success": True, "tracks": items}
+
+
+@app.get("/api/music-hub/audio/{song_id}")
+def music_hub_inline_audio(song_id: int):
+    """Entrega áudio público para reprodução em linha, sem Content-Disposition attachment."""
+    song = get_public_song(song_id)
+    if not song or not song.get("audio_file"):
+        raise HTTPException(status_code=404, detail="Áudio público não encontrado.")
+    filename = Path(str(song["audio_file"])).name
+    file_path = (MUSIC_DIR / filename).resolve()
+    if file_path.parent != MUSIC_DIR.resolve() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Ficheiro de áudio não encontrado.")
+    import mimetypes
+    media_type = mimetypes.guess_type(filename)[0] or "audio/mpeg"
+    return FileResponse(
+        path=str(file_path),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": "inline",
+            "Cache-Control": "public, max-age=300"
+        }
+    )
+
+
+@app.post("/api/analytics/event")
+def register_site_analytics_event(data: MusicHubAnalyticsEvent, request: Request):
+    """Regista eventos agregáveis sem guardar IP, email ou outros dados pessoais."""
+    user_agent = (request.headers.get("user-agent") or "").lower()
+    if any(marker in user_agent for marker in ("bot", "crawler", "spider", "preview")):
+        return {"success": True, "ignored": True}
+    page = data.page.strip()
+    if not page.startswith("/") or len(page) > 180:
+        page = "/"
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO site_analytics_events
+                (visitor_id, event_type, source, page, song_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data.visitor_id,
+                data.event_type,
+                data.source,
+                page,
+                data.song_id,
+                datetime.utcnow().isoformat()
+            )
+        )
+    return {"success": True}
+
+
+@app.get("/api/admin/music-hub/analytics")
+def admin_music_hub_analytics(admin=Depends(require_admin)):
+    since = (datetime.utcnow() - timedelta(days=30)).isoformat()
+    with get_connection() as connection:
+        totals = connection.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views,
+                COUNT(DISTINCT visitor_id) FILTER (WHERE event_type = 'page_view') AS unique_visitors,
+                COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays,
+                COUNT(DISTINCT visitor_id) FILTER (
+                    WHERE event_type = 'page_view'
+                      AND visitor_id IN (
+                          SELECT visitor_id
+                          FROM site_analytics_events
+                          GROUP BY visitor_id
+                          HAVING MIN(created_at) >= ?
+                      )
+                ) AS new_visitors
+            FROM site_analytics_events
+            WHERE created_at >= ?
+            """,
+            (since, since)
+        ).fetchone()
+        sources = connection.execute(
+            """
+            SELECT source,
+                   COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views,
+                   COUNT(DISTINCT visitor_id) FILTER (WHERE event_type = 'page_view') AS visitors,
+                   COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays
+            FROM site_analytics_events
+            WHERE created_at >= ?
+            GROUP BY source
+            ORDER BY source
+            """,
+            (since,)
+        ).fetchall()
+        top_tracks = connection.execute(
+            """
+            SELECT e.song_id, s.title, COUNT(*) AS plays
+            FROM site_analytics_events e
+            LEFT JOIN songs s ON s.id = e.song_id
+            WHERE e.event_type = 'play_start'
+              AND e.created_at >= ?
+              AND e.song_id IS NOT NULL
+            GROUP BY e.song_id, s.title
+            ORDER BY plays DESC
+            LIMIT 10
+            """,
+            (since,)
+        ).fetchall()
+        daily = connection.execute(
+            """
+            SELECT LEFT(created_at, 10) AS day,
+                   COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views,
+                   COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays
+            FROM site_analytics_events
+            WHERE created_at >= ?
+            GROUP BY LEFT(created_at, 10)
+            ORDER BY day
+            """,
+            (since,)
+        ).fetchall()
+        track_total = connection.execute(
+            "SELECT COUNT(*) FROM songs WHERE is_public = 1 AND status = 'completed'"
+        ).fetchone()[0]
+    total_data = dict(totals or {})
+    unique_visitors = int(total_data.get("unique_visitors") or 0)
+    new_visitors = int(total_data.get("new_visitors") or 0)
+    return {
+        "success": True,
+        "period_days": 30,
+        "page_views": int(total_data.get("page_views") or 0),
+        "unique_visitors": unique_visitors,
+        "returning_visitors": max(0, unique_visitors - new_visitors),
+        "new_visitors": new_visitors,
+        "plays": int(total_data.get("plays") or 0),
+        "public_studiomusic_tracks": int(track_total or 0),
+        "sources": [dict(row) for row in sources],
+        "top_tracks": [dict(row) for row in top_tracks],
+        "daily": [dict(row) for row in daily]
+    }
+
+
+# ============================================================
 # ROOT(ROTA)
 # ============================================================
 
@@ -6845,6 +7006,21 @@ async def startup_event():
     initialize_default_plans()
     migrate_international_billing()
     ensure_bitpay_webhook_table()
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS site_analytics_events (
+                id BIGSERIAL PRIMARY KEY,
+                visitor_id TEXT NOT NULL,
+                event_type TEXT NOT NULL CHECK (event_type IN ('page_view', 'play_start')),
+                source TEXT NOT NULL CHECK (source IN ('hub', 'app')),
+                page TEXT NOT NULL,
+                song_id BIGINT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_created ON site_analytics_events(created_at)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_visitor ON site_analytics_events(visitor_id, created_at)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_song ON site_analytics_events(song_id, event_type, created_at)")
 
     # Limpa já no arranque e continua a verificar uma vez por dia.
     cleanup_old_notifications()
