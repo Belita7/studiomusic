@@ -2405,3 +2405,14 @@ body{padding-bottom:90px}
     .notifications-panel-header { align-items: flex-start; }
     .notifications-panel-header button { max-width: 125px; text-align: right; }
 }
+
+
+.notification-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.notification-item-content { display: grid; gap: 5px; min-width: 0; flex: 1; }
+.notification-delete-button {
+    display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border: 0; border-radius: 7px;
+    color: var(--text-muted); background: transparent; cursor: pointer;
+}
+.notification-delete-button:hover { color: #ef4444; background: rgba(239,68,68,.12); }
+.notification-delete-button .material-icons { font-size: 18px; }
