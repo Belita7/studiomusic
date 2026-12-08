@@ -301,17 +301,33 @@ function initializeEvents() {
             } catch (error) { console.error(error); }
         });
         document.getElementById("notificationsList")?.addEventListener("click", async event => {
+            const deleteButton = event.target.closest("[data-delete-notification]");
             const item = event.target.closest("[data-notification-id]");
-            if (!item || item.dataset.read === "true") return;
+            if (!item) return;
             const token = localStorage.getItem("access_token");
             if (!token) return;
+            const notificationId = Number(item.dataset.notificationId);
             try {
-                const response = await fetch(`${API_BASE_URL}/api/notifications/${Number(item.dataset.notificationId)}/read`, {
+                if (deleteButton) {
+                    deleteButton.disabled = true;
+                    const response = await fetch(`${API_BASE_URL}/api/notifications/${notificationId}`, {
+                        method: "DELETE",
+                        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+                    });
+                    if (!response.ok) throw new Error("Não foi possível apagar esta notificação.");
+                    await loadNotifications();
+                    return;
+                }
+                if (item.dataset.read === "true") return;
+                const response = await fetch(`${API_BASE_URL}/api/notifications/${notificationId}/read`, {
                     method: "PATCH",
                     headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
                 });
                 if (response.ok) await loadNotifications();
-            } catch (error) { console.error(error); }
+            } catch (error) {
+                console.error(error);
+                if (deleteButton) deleteButton.disabled = false;
+            }
         });
         document.addEventListener("click", event => {
             if (!notificationsPanel.contains(event.target) && !notificationsButton.contains(event.target)) {
@@ -462,12 +478,18 @@ async function loadNotifications() {
             const isRead = Boolean(item.read_at);
             const date = item.created_at ? new Date(item.created_at).toLocaleString("pt-PT") : "";
             return `
-                <button type="button" class="notification-item ${isRead ? "is-read" : "is-unread"}"
-                        data-notification-id="${Number(item.id)}" data-read="${isRead}">
-                    <span class="notification-item-title">${notificationEscape(item.title)}</span>
-                    <span class="notification-item-message">${notificationEscape(item.message)}</span>
-                    <span class="notification-item-date">${notificationEscape(date)}</span>
-                </button>`;
+                <article class="notification-item ${isRead ? "is-read" : "is-unread"}"
+                         data-notification-id="${Number(item.id)}" data-read="${isRead}">
+                    <div class="notification-item-content">
+                        <span class="notification-item-title">${notificationEscape(item.title)}</span>
+                        <span class="notification-item-message">${notificationEscape(item.message)}</span>
+                        <span class="notification-item-date">${notificationEscape(date)}</span>
+                    </div>
+                    <button type="button" class="notification-delete-button"
+                            data-delete-notification aria-label="Apagar notificação" title="Apagar notificação">
+                        <span class="material-icons">delete_outline</span>
+                    </button>
+                </article>`;
         }).join("");
     } catch (error) {
         console.error("Erro ao carregar notificações:", error);
