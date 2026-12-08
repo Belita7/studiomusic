@@ -11,7 +11,8 @@ const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300
 const artistOf = track => track.owner_name || track.artist_name || "Artista independente";
 const genreOf = track => track.style || track.genre || "Outros";
 const trackId = track => Number(track.id);
-const audioUrl = track => track.audio_url || track.stream_url || "";
+const apiUrl = value => value && value.startsWith("/") ? HUB_API + value : (value || "");
+const audioUrl = track => apiUrl(track.audio_url || track.stream_url || "");
 
 function filteredTracks() {
   const query = normalize(hubEl("hubSearch")?.value || "");
@@ -64,7 +65,7 @@ function playTrack(track, button) {
   button.innerHTML = '<span class="material-icons">pause</span>';
   button.setAttribute("aria-label", "Pausar música");
   audio.play().then(() => {
-    if (window.StudioMusicAnalytics) {
+    if (window.StudioMusicAnalytics && track.source !== "artist") {
       window.StudioMusicAnalytics.track("play_start", "hub", "/music-hub.html", trackId(track));
     }
   }).catch(() => {
@@ -84,7 +85,7 @@ function downloadMarkup(track) {
   // Só disponibiliza download quando o backend autoriza explicitamente.
   // As músicas internas do StudioMusic.AI permanecem apenas para streaming.
   if (track.download_allowed === true && track.download_url) {
-    return '<a class="track-download" href="' + hubEsc(track.download_url) + '" download aria-label="Descarregar ' + hubEsc(track.title || "música") + '" title="Descarregar gratuitamente"><span class="material-icons">download</span></a>';
+    return '<a class="track-download" href="' + hubEsc(apiUrl(track.download_url)) + '" download aria-label="Descarregar ' + hubEsc(track.title || "música") + '" title="Descarregar gratuitamente"><span class="material-icons">download</span></a>';
   }
   if (track.download_allowed === "paid" || track.download_price) {
     return '<span class="track-download locked" title="Download pago"><span class="material-icons">lock</span></span>';
