@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#101014">
+<title>Music Hub | StudioMusic.AI</title>
+<link rel="icon" href="studiomusic-icon.svg">
+<link rel="stylesheet" href="music-hub.css">
+</head>
+<body data-analytics-source="hub">
+<header class="hub-header">
+<a class="hub-brand" href="index.html"><img src="studiomusic-icon.svg" alt=""><span>StudioMusic<span>.AI</span></span></a>
+<nav><a href="index.html">StudioMusic.AI</a><a href="login.html">Entrar</a><a class="hub-publish" href="register.html">Publicar música</a></nav>
+</header>
+<main class="hub-main">
+<section class="hub-hero">
+<p class="hub-eyebrow">DESCOBRE NOVOS SONS</p>
+<h1>Music <span>Hub</span></h1>
+<p>O espaço onde a música encontra novos ouvintes. Explora e ouve as músicas públicas da comunidade StudioMusic.AI.</p>
+<div class="hub-search"><input id="hubSearch" type="search" placeholder="Pesquisar música ou artista..." aria-label="Pesquisar"><select id="hubGenre" aria-label="Filtrar por estilo"><option value="">Todos os estilos</option></select></div>
+</section>
+<section class="hub-section">
+<div class="hub-section-heading"><div><h2>Em destaque</h2><p id="hubCount">A carregar catálogo...</p></div><button id="hubReload" type="button">Actualizar</button></div>
+<div id="hubTracks" class="hub-grid"><p class="hub-loading">A carregar músicas públicas...</p></div>
+</section>
+</main>
+<footer class="hub-footer">© StudioMusic.AI · Music Hub</footer>
+<script src="site-analytics.js"></script>
+<script src="music-hub.js"></script>
+</body>
+</html>
