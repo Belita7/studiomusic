@@ -31,6 +31,20 @@
 <label>Download<select name="download_policy"><option value="free">Gratuito</option><option value="paid" disabled>Pago (brevemente)</option></select></label>
 <button type="submit">Enviar música</button></form><p id="trackStatus" class="portal-status"></p></section>
 <section class="portal-card"><h2>As minhas publicações</h2><div id="myTracks" class="portal-list">A carregar...</div></section>
+<section class="portal-card">
+<h2>Promover no Africa Music</h2>
+<p class="portal-help">Dá mais visibilidade a uma música, álbum ou ao teu perfil. A promoção só começa depois da confirmação do pagamento e aprovação da equipa.</p>
+<form id="promoForm" class="portal-form">
+<label>O que pretendes promover<select id="promoKind" required><option value="track">Uma música</option><option value="album">Um álbum/EP</option><option value="artist">Perfil do artista</option></select></label>
+<label>Conteúdo<select id="promoTarget" required><option value="">Carrega as opções...</option></select></label>
+<label>Duração<select id="promoDuration" required><option value="7">7 dias</option><option value="15">15 dias</option><option value="30">30 dias</option></select></label>
+<p id="promoPrice" class="portal-help">A carregar preços...</p>
+<label>Método de pagamento<select id="promoMethod" required><option value="">A carregar métodos...</option></select></label>
+<button type="submit">Criar pedido de promoção</button>
+</form>
+<p id="promoStatus" class="portal-status"></p>
+<div class="portal-list" id="promoOrders"><p class="portal-help">A carregar pedidos...</p></div>
+</section>
 </main>
 <script src="artist-dashboard.js"></script>
 </body></html>
