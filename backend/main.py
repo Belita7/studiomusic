@@ -4437,7 +4437,7 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
     # Músicas externas publicadas por artistas independentes.
     with get_connection() as connection:
         external = connection.execute("""
-            SELECT t.id, t.title, t.genre, t.album_title, t.download_policy,
+            SELECT t.id, t.title, t.genre, t.album_title, t.cover_url AS track_cover_url, t.download_policy,
                    t.download_price, t.created_at, p.artist_name, p.avatar_url, p.cover_url
             FROM artist_tracks t
             INNER JOIN artist_profiles p ON p.user_id = t.user_id
@@ -4455,7 +4455,7 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
             "album_title": track["album_title"] or "Lançamentos",
             "owner_name": track["artist_name"],
             "artist_name": track["artist_name"],
-            "cover_url": track["cover_url"] or track["avatar_url"],
+            "cover_url": track["track_cover_url"] or track["cover_url"] or track["avatar_url"],
             "audio_url": f"/api/music-hub/artist-audio/{track_id}",
             "download_url": f"/api/music-hub/artist-download/{track_id}" if track["download_policy"] == "free" else None,
             "download_allowed": track["download_policy"] == "free" if track["download_policy"] == "free" else "paid",
