@@ -204,6 +204,23 @@
                     </div>
                 </div>
 
+                <div class="notifications-container">
+                    <button id="notificationsButton" type="button" class="notifications-button"
+                            aria-label="Notificações" aria-expanded="false" title="Notificações">
+                        <span class="material-icons">notifications</span>
+                        <span id="notificationBadge" class="notification-badge hidden">0</span>
+                    </button>
+                    <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notificações">
+                        <div class="notifications-panel-header">
+                            <strong>Notificações</strong>
+                            <button id="markAllNotificationsRead" type="button">Marcar todas como lidas</button>
+                        </div>
+                        <div id="notificationsList" class="notifications-list" aria-live="polite">
+                            <p class="notifications-empty">A carregar notificações...</p>
+                        </div>
+                    </section>
+                </div>
+
             </div>
 
         </header>
