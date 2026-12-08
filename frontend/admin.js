@@ -338,6 +338,7 @@ function showView(view) {
         payments: "Pagamentos",
         community: "Comunidade",
         statistics: "Estatísticas",
+        musicHub: "Music Hub",
         referrals: "Programa de convites",
         notifications: "Notificações",
         support: "Suporte"
@@ -360,6 +361,37 @@ function showView(view) {
         top: 0,
         behavior: "auto"
     });
+}
+
+
+async function loadMusicHubAnalytics() {
+    const sourceTable = $("hubSourceTable");
+    const topTable = $("hubTopTracks");
+    const dailyTable = $("hubDailyTable");
+    try {
+        const data = await request("/api/admin/music-hub/analytics");
+        set("hubUniqueVisitors", Number(data.unique_visitors || 0).toLocaleString("pt-PT"));
+        set("hubPageViews", Number(data.page_views || 0).toLocaleString("pt-PT"));
+        set("hubPlays", Number(data.plays || 0).toLocaleString("pt-PT"));
+        set("hubNewVisitors", Number(data.new_visitors || 0).toLocaleString("pt-PT"));
+        if (sourceTable) sourceTable.innerHTML = (data.sources || []).map(item => (
+            "<tr><td>" + esc(item.source === "hub" ? "Music Hub" : "StudioMusic.AI") +
+            "</td><td>" + Number(item.visitors || 0) +
+            "</td><td>" + Number(item.page_views || 0) +
+            "</td><td>" + Number(item.plays || 0) + "</td></tr>"
+        )).join("") || '<tr><td colspan="4">Ainda sem dados.</td></tr>';
+        if (topTable) topTable.innerHTML = (data.top_tracks || []).map(item => (
+            "<tr><td>" + esc(item.title || ("Música #" + item.song_id)) +
+            "</td><td>" + Number(item.plays || 0) + "</td></tr>"
+        )).join("") || '<tr><td colspan="2">Ainda sem reproduções.</td></tr>';
+        if (dailyTable) dailyTable.innerHTML = (data.daily || []).map(item => (
+            "<tr><td>" + esc(item.day) + "</td><td>" + Number(item.page_views || 0) +
+            "</td><td>" + Number(item.plays || 0) + "</td></tr>"
+        )).join("") || '<tr><td colspan="3">Ainda sem dados.</td></tr>';
+    } catch (error) {
+        if (sourceTable) sourceTable.innerHTML = '<tr><td colspan="4">' + esc(error.message) + '</td></tr>';
+        toast(error.message, true);
+    }
 }
 
 
@@ -1986,6 +2018,11 @@ async function init() {
 
     $("refreshBtn")?.addEventListener("click", () => {
         loadAll();
+    });
+    $("musicHubAnalyticsRefresh")?.addEventListener("click", () => loadMusicHubAnalytics());
+    document.addEventListener("click", event => {
+        const nav = event.target.closest("[data-view]");
+        if (nav?.dataset.view === "statistics") loadMusicHubAnalytics();
     });
     $("referralsRefresh")?.addEventListener("click", () => loadAdminReferrals());
     document.addEventListener("click", event => {
