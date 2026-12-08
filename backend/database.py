@@ -329,6 +329,17 @@ def init_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user_updated ON support_tickets(user_id, updated_at DESC)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_status_priority ON support_tickets(status, priority)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_support_messages_ticket_created ON support_messages(ticket_id, created_at, id)")
+        cur.execute("""CREATE TABLE IF NOT EXISTS user_notifications (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            admin_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            read_at TEXT
+        )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created ON user_notifications(user_id, created_at DESC, id DESC)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_unread ON user_notifications(user_id) WHERE read_at IS NULL")
 
 def backfill_active_subscription_credits(connection, user_id: int, now: str):
     """Atribui uma única vez créditos a assinaturas activas antigas.
