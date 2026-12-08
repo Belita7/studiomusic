@@ -152,6 +152,17 @@ hubEl("hubGenres")?.addEventListener("click", event => {
   hubEl("hubGenres").querySelectorAll(".genre-button").forEach(item => item.classList.toggle("active", item === button));
   renderArtists();
 });
+const publishLink = hubEl("hubPublish");
+if (publishLink) {
+  publishLink.addEventListener("click", event => {
+    const token = localStorage.getItem("access_token") || localStorage.getItem("token");
+    if (token) {
+      event.preventDefault();
+      window.location.href = "artist-dashboard.html";
+    }
+  });
+}
+
 hubEl("hubArtists")?.addEventListener("click", event => {
   const button = event.target.closest("[data-play-id]");
   if (!button) return;
