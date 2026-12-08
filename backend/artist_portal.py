@@ -3,6 +3,9 @@ import os
 import io
 import uuid
 import logging
+import hashlib
+import time
+import requests
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -93,6 +96,7 @@ def init_artist_portal_schema():
                 title TEXT NOT NULL,
                 genre TEXT NOT NULL DEFAULT 'Outros',
                 album_title TEXT,
+                cover_url TEXT,
                 object_key TEXT NOT NULL UNIQUE,
                 mime_type TEXT NOT NULL,
                 file_size BIGINT NOT NULL,
@@ -105,6 +109,7 @@ def init_artist_portal_schema():
                 updated_at TEXT NOT NULL
             )
         """)
+        conn.execute("ALTER TABLE artist_tracks ADD COLUMN IF NOT EXISTS cover_url TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_tracks_public ON artist_tracks(status, created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_tracks_owner ON artist_tracks(user_id, created_at DESC)")
 
@@ -113,7 +118,7 @@ def artist_dashboard(user=Depends(_current_artist)):
     with get_connection() as conn:
         profile = conn.execute("SELECT * FROM artist_profiles WHERE user_id = ?", (user["id"],)).fetchone()
         tracks = conn.execute("""
-            SELECT id, title, genre, album_title, file_size, download_policy,
+            SELECT id, title, genre, album_title, cover_url, file_size, download_policy,
                    download_price, status, play_count, download_count, created_at
             FROM artist_tracks WHERE user_id = ? ORDER BY created_at DESC, id DESC
         """, (user["id"],)).fetchall()
@@ -152,6 +157,7 @@ async def upload_artist_track(
     download_policy: str = Form(default="free"),
     download_price: Optional[float] = Form(default=None, gt=0),
     audio: UploadFile = File(...),
+    cover_image: Optional[UploadFile] = File(default=None),
     user=Depends(_current_artist)
 ):
     title = title.strip()
@@ -174,6 +180,48 @@ async def upload_artist_track(
         raise HTTPException(status_code=400, detail="O ficheiro está vazio.")
     if len(data) > MAX_TRACK_BYTES:
         raise HTTPException(status_code=413, detail="O limite é 20 MB por música no plano gratuito.")
+    cover_url = None
+    if cover_image and cover_image.filename:
+        image_type = (cover_image.content_type or "").split(";", 1)[0].lower()
+        image_ext = Path(cover_image.filename).suffix.lower()
+        allowed_images = {".jpg", ".jpeg", ".png", ".webp"}
+        if image_ext not in allowed_images or image_type not in {"image/jpeg", "image/png", "image/webp"}:
+            raise HTTPException(status_code=415, detail="A capa deve ser JPG, PNG ou WebP.")
+        image_data = await cover_image.read(4 * 1024 * 1024 + 1)
+        if not image_data or len(image_data) > 4 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="A capa deve ter no máximo 4 MB.")
+        signatures = {
+            ".jpg": image_data.startswith(bytes.fromhex("FFD8FF")),
+            ".jpeg": image_data.startswith(bytes.fromhex("FFD8FF")),
+            ".png": image_data.startswith(bytes.fromhex("89504E470D0A1A0A")),
+            ".webp": len(image_data) >= 12 and image_data[:4] == b"RIFF" and image_data[8:12] == b"WEBP"
+        }
+        if not signatures.get(image_ext, False):
+            raise HTTPException(status_code=400, detail="O conteúdo da imagem não corresponde ao formato indicado.")
+        cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+        api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+        api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+        if not all((cloud_name, api_key, api_secret)):
+            raise HTTPException(status_code=503, detail="O serviço Cloudinary não está configurado.")
+        timestamp = int(time.time())
+        folder = "studiomusic/africa-music/covers"
+        signature = hashlib.sha1(f"folder={folder}&timestamp={timestamp}{api_secret}".encode("utf-8")).hexdigest()
+        try:
+            response = requests.post(
+                f"https://api.cloudinary.com/v1_1/{cloud_name}/image/upload",
+                data={"api_key": api_key, "timestamp": timestamp, "folder": folder, "signature": signature},
+                files={"file": (Path(cover_image.filename).name, image_data, image_type)},
+                timeout=45
+            )
+            result = response.json()
+        except Exception:
+            logger.exception("Falha no upload da capa para Cloudinary.")
+            raise HTTPException(status_code=502, detail="Não foi possível enviar a capa para Cloudinary.")
+        if response.status_code not in (200, 201) or not str(result.get("secure_url", "")).startswith("https://"):
+            logger.error("Cloudinary rejeitou a capa: HTTP %s", response.status_code)
+            raise HTTPException(status_code=502, detail="O serviço de imagens não aceitou a capa.")
+        cover_url = result["secure_url"]
+
     now = datetime.utcnow().isoformat()
     with get_connection() as conn:
         count = conn.execute("SELECT COUNT(*) AS total FROM artist_tracks WHERE user_id = ?", (user["id"],)).fetchone()
@@ -194,11 +242,11 @@ async def upload_artist_track(
         with get_connection() as conn:
             conn.execute("""
                 INSERT INTO artist_tracks
-                    (user_id, title, genre, album_title, object_key, mime_type, file_size,
+                    (user_id, title, genre, album_title, cover_url, object_key, mime_type, file_size,
                      download_policy, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'free', 'pending', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'free', 'pending', ?, ?)
             """, (user["id"], title, genre.strip() or "Outros",
-                  album_title.strip() if album_title else None, key,
+                  album_title.strip() if album_title else None, cover_url, key,
                   mime or "application/octet-stream", len(data), now, now))
     except Exception:
         try:
