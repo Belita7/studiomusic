@@ -134,9 +134,14 @@ def artist_dashboard(user=Depends(_current_artist)):
                    download_price, status, play_count, download_count, created_at
             FROM artist_tracks WHERE user_id = ? ORDER BY created_at DESC, id DESC
         """, (user["id"],)).fetchall()
+        albums = conn.execute("""
+            SELECT id, album_title, cover_url FROM artist_albums
+            WHERE user_id = ? ORDER BY updated_at DESC, id DESC
+        """, (user["id"],)).fetchall()
     return {
         "success": True,
         "profile": dict(profile) if profile else None,
+        "albums": [dict(row) for row in albums],
         "tracks": [dict(row) for row in tracks],
         "limits": {"plan": "free", "tracks_max": FREE_TRACK_LIMIT, "track_size_max_mb": 20,
                    "tracks_used": len(tracks)}
