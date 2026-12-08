@@ -616,6 +616,12 @@ class SupportMessageCreate(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
+class AdminNotificationCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=120)
+    message: str = Field(min_length=3, max_length=4000)
+    user_id: Optional[int] = Field(default=None, gt=0)
+
+
 class SupportStatusUpdate(BaseModel):
     status: str = Field(pattern="^(open|in_progress|waiting_user|resolved|closed)$")
     priority: Optional[str] = Field(default=None, pattern="^(low|normal|high|urgent)$")
@@ -978,6 +984,94 @@ def require_admin(
         )
 
     return user
+
+
+# ============================================================
+# NOTIFICAÇÕES — MENSAGENS DO ADMINISTRADOR
+# ============================================================
+
+@app.post("/api/admin/notifications")
+def admin_send_notification(data: AdminNotificationCreate, admin=Depends(require_admin)):
+    title = data.title.strip()
+    message = data.message.strip()
+    if not title or not message:
+        raise HTTPException(status_code=400, detail="O título e a mensagem são obrigatórios.")
+
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        if data.user_id is None:
+            result = connection.execute(
+                """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
+                   SELECT id, ?, ?, ?, ?
+                   FROM users
+                   WHERE is_active = 1""",
+                (admin["id"], title, message, now)
+            )
+            sent_count = result.rowcount
+        else:
+            recipient = connection.execute(
+                "SELECT id FROM users WHERE id = ? AND is_active = 1",
+                (data.user_id,)
+            ).fetchone()
+            if not recipient:
+                raise HTTPException(status_code=404, detail="Utilizador não encontrado ou inactivo.")
+            connection.execute(
+                """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (data.user_id, admin["id"], title, message, now)
+            )
+            sent_count = 1
+
+    return {
+        "success": True,
+        "sent_count": sent_count,
+        "message": f"Notificação enviada a {sent_count} utilizador(es)."
+    }
+
+
+@app.get("/api/notifications")
+def get_my_notifications(user=Depends(get_current_user)):
+    with get_connection() as connection:
+        rows = connection.execute(
+            """SELECT id, title, message, created_at, read_at
+               FROM user_notifications
+               WHERE user_id = ?
+               ORDER BY created_at DESC, id DESC
+               LIMIT 50""",
+            (user["id"],)
+        ).fetchall()
+        unread = connection.execute(
+            "SELECT COUNT(*) AS total FROM user_notifications WHERE user_id = ? AND read_at IS NULL",
+            (user["id"],)
+        ).fetchone()
+    return {
+        "notifications": [dict(row) for row in rows],
+        "unread_count": int(unread["total"] if unread else 0)
+    }
+
+
+@app.patch("/api/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, user=Depends(get_current_user)):
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        result = connection.execute(
+            """UPDATE user_notifications SET read_at = ?
+               WHERE id = ? AND user_id = ? AND read_at IS NULL""",
+            (now, notification_id, user["id"])
+        )
+    return {"success": True, "updated": result.rowcount > 0}
+
+
+@app.patch("/api/notifications/read-all")
+def mark_all_notifications_read(user=Depends(get_current_user)):
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        result = connection.execute(
+            """UPDATE user_notifications SET read_at = ?
+               WHERE user_id = ? AND read_at IS NULL""",
+            (now, user["id"])
+        )
+    return {"success": True, "updated_count": result.rowcount}
 
 
 # ============================================================
