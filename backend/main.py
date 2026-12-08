@@ -6756,12 +6756,42 @@ app.mount(
     name="frontend"
 )
 # ============================================================
+# LIMPEZA AUTOMÁTICA DE NOTIFICAÇÕES ANTIGAS
+# ============================================================
+NOTIFICATION_RETENTION_DAYS = 30
+NOTIFICATION_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
+_notification_cleanup_task = None
+
+
+def cleanup_old_notifications():
+    """Remove notificações com mais de 30 dias, sem tocar noutros dados."""
+    cutoff = (datetime.utcnow() - timedelta(days=NOTIFICATION_RETENTION_DAYS)).isoformat()
+    with get_connection() as connection:
+        result = connection.execute(
+            "DELETE FROM user_notifications WHERE created_at < ?",
+            (cutoff,)
+        )
+        deleted_count = result.rowcount
+    if deleted_count:
+        logger.info("Limpeza automática: %s notificações antigas removidas.", deleted_count)
+    return deleted_count
+
+
+async def notification_cleanup_loop():
+    while True:
+        try:
+            cleanup_old_notifications()
+        except Exception:
+            logger.exception("Falha na limpeza automática de notificações antigas.")
+        await asyncio.sleep(NOTIFICATION_CLEANUP_INTERVAL_SECONDS)
+
+
+# ============================================================
 # INICIALIZAÇÃO
 # ============================================================
-@app.on_event(
-    "startup"
-)
-def startup_event():
+@app.on_event("startup")
+async def startup_event():
+    global _notification_cleanup_task
 
     init_database()
     add_cover_column()
@@ -6771,10 +6801,25 @@ def startup_event():
     migrate_international_billing()
     ensure_bitpay_webhook_table()
 
+    # Limpa já no arranque e continua a verificar uma vez por dia.
+    cleanup_old_notifications()
+    _notification_cleanup_task = asyncio.create_task(notification_cleanup_loop())
+
     print()
     print("=" * 60)
     print("StudioMusic.AI")
     print("=" * 60)
+
+@app.on_event("shutdown")
+async def shutdown_notification_cleanup():
+    global _notification_cleanup_task
+    if _notification_cleanup_task is not None:
+        _notification_cleanup_task.cancel()
+        try:
+            await _notification_cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _notification_cleanup_task = None
     print(
         "Servidor: http://127.0.0.1:8000"
     )
