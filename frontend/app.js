@@ -229,6 +229,21 @@ function initializeEvents() {
         downloadBtn.addEventListener("click", handleDownload);
     }
 
+    // Delegação de eventos: evita onclick inline com títulos/URLs que contenham
+    // apóstrofos ou caracteres especiais e mantém o download funcional após renderizar.
+    if (songsList) {
+        songsList.addEventListener("click", event => {
+            const button = event.target.closest(".song-download-btn");
+            if (!button || !songsList.contains(button)) return;
+            event.preventDefault();
+            void downloadAudio(
+                encodeURIComponent(button.dataset.audioUrl || ""),
+                encodeURIComponent(button.dataset.songTitle || "StudioMusic"),
+                button.dataset.songId || null
+            );
+        });
+    }
+
     if (audioPlayer) {
         audioPlayer.addEventListener("play", () => {
             const current = activePlayback;
@@ -1217,10 +1232,12 @@ function createSongCard(song) {
 
                             <button
                                 type="button"
-                                class="icon-button"
+                                class="icon-button song-download-btn"
                                 title="Baixar"
                                 aria-label="Baixar música"
-                                onclick="downloadAudio('${encodeURIComponent(audioUrl)}','${encodeURIComponent(title)}',${validSongId ? songId : "null"})"
+                                data-audio-url="${escapeAttribute(audioUrl)}"
+                                data-song-title="${escapeAttribute(title)}"
+                                data-song-id="${validSongId ? songId : ""}"
                             >
                                 <span class="material-icons">download</span>
                             </button>
