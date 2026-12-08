@@ -1,6 +1,7 @@
 "use strict";
 const HUB_API = "https://studiomusic.onrender.com";
 let hubTracks = [];
+let hubPromotions = [];
 let selectedGenre = "todos";
 let activeAudio = null;
 let activeButton = null;
@@ -103,6 +104,7 @@ function renderArtists() {
     return;
   }
   host.innerHTML = groups.map(([artist, songs]) => {
+    const artistSponsored = hubPromotions.some(p => p.kind === 'artist' && normalize(p.target_label) === normalize(artist));
     const first = songs.find(t => t.cover_url || t.album_cover_url || t.cover) || songs[0];
     const cover = first.cover_url || first.album_cover_url || first.cover || "studiomusic-icon.svg";
     const albums = new Map();
@@ -125,7 +127,7 @@ function renderArtists() {
           '</li>';
         }).join("") + '</ul></section>';
     }).join("");
-    return '<article class="artist-column"><header class="artist-heading"><h3>' + hubEsc(artist) + '</h3><span>' + songs.length + ' faixa(s)</span></header><img class="artist-main-cover" src="' + hubEsc(cover) + '" alt="Capa de ' + hubEsc(artist) + '" loading="lazy">' + albumMarkup + '</article>';
+    return '<article class="artist-column"><header class="artist-heading"><h3>' + hubEsc(artist) + (artistSponsored ? ' <small class="sponsored-tag">PATROCINADO</small>' : '') + '</h3><span>' + songs.length + ' faixa(s)</span></header><img class="artist-main-cover" src="' + hubEsc(cover) + '" alt="Capa de ' + hubEsc(artist) + '" loading="lazy">' + albumMarkup + '</article>';
   }).join("");
 }
 
@@ -179,6 +181,8 @@ async function loadSponsored(){
  try{
   const data=await fetch(HUB_API+"/api/music-hub/promotions",{cache:"no-store"}).then(r=>r.json());
   const items=data.promotions||[];
+  hubPromotions=items;
+  renderArtists();
   if(items.length){
    host.innerHTML=items.map(p=>'<a class="hub-sponsored-item" href="#hubArtists"><b>PATROCINADO</b>'+hubEsc(p.target_label||"Conteúdo em destaque")+'</a>').join("");
    section.hidden=false;
