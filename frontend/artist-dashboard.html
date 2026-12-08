@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#101014">
+<title>Área do Artista · Africa Music</title>
+<link rel="stylesheet" href="music-hub.css">
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+<style>
+.artist-portal{max-width:900px;margin:34px auto;padding:0 18px 60px}.portal-card{background:#1a1a21;border:1px solid #30303a;border-radius:14px;padding:22px;margin:18px 0}.portal-card h2{margin:0 0 16px}.portal-form{display:grid;gap:12px}.portal-form label{display:grid;gap:6px;color:#ccc;font-size:13px}.portal-form input,.portal-form textarea,.portal-form select{width:100%;padding:12px;border:1px solid #3b3b47;border-radius:8px;background:#111118;color:#fff;font:inherit}.portal-form button,.portal-button{border:0;border-radius:8px;background:#ff8a24;color:#171717;font-weight:750;padding:12px 16px;cursor:pointer}.portal-help,.portal-status{color:#aaa;font-size:13px;line-height:1.5}.portal-list{display:grid;gap:10px}.portal-track{padding:12px;border:1px solid #333340;border-radius:9px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.portal-track small{color:#aaa}.portal-error{color:#ff9b86}.portal-success{color:#8ee0a2}
+</style>
+</head>
+<body>
+<header class="hub-header"><a class="hub-brand" href="music-hub.html"><span>Africa <strong>Music</strong></span></a><nav><a href="music-hub.html">Catálogo</a><a href="index.html">StudioMusic.AI</a></nav></header>
+<main class="artist-portal">
+<section class="hub-intro"><h1>Área do Artista</h1><p>Cria o teu perfil e publica as tuas músicas no Africa Music.</p></section>
+<section class="portal-card"><h2>Perfil artístico</h2><form id="profileForm" class="portal-form">
+<label>Nome artístico<input id="artistName" required maxlength="100" placeholder="Nome do artista"></label>
+<label>Biografia<textarea id="artistBio" rows="3" maxlength="1500" placeholder="Conta um pouco sobre o artista"></textarea></label>
+<label>URL da fotografia do artista<input id="artistAvatar" type="url" placeholder="https://..."></label>
+<label>URL da capa do artista<input id="artistCover" type="url" placeholder="https://..."></label>
+<button type="submit">Guardar perfil</button></form><p id="profileStatus" class="portal-status"></p></section>
+<section class="portal-card"><h2>Publicar música</h2><p id="planInfo" class="portal-help">Plano gratuito: até 3 músicas, máximo 20 MB cada. As publicações ficam pendentes de aprovação.</p>
+<form id="trackForm" class="portal-form" enctype="multipart/form-data">
+<label>Título da música<input name="title" required maxlength="120"></label>
+<label>Estilo musical<select name="genre"><option>Gospel</option><option>Kizomba</option><option>Semba</option><option>Hip-Hop</option><option>R&amp;B</option><option>Pop</option><option>Afrobeat</option><option>Outros</option></select></label>
+<label>Álbum ou EP (opcional)<input name="album_title" maxlength="120"></label>
+<label>Ficheiro de áudio<input name="audio" type="file" accept=".mp3,.m4a,.aac,.wav,.ogg,.flac,.webm,audio/*" required></label>
+<label>Download<select name="download_policy"><option value="free">Gratuito</option><option value="paid" disabled>Pago (brevemente)</option></select></label>
+<button type="submit">Enviar música</button></form><p id="trackStatus" class="portal-status"></p></section>
+<section class="portal-card"><h2>As minhas publicações</h2><div id="myTracks" class="portal-list">A carregar...</div></section>
+</main>
+<script src="artist-dashboard.js"></script>
+</body></html>
