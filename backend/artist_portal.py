@@ -90,6 +90,18 @@ def init_artist_portal_schema():
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS artist_albums (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                album_title TEXT NOT NULL,
+                cover_url TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, album_title)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_albums_owner ON artist_albums(user_id, album_title)")
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS artist_tracks (
                 id BIGSERIAL PRIMARY KEY,
                 user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -223,7 +235,25 @@ async def upload_artist_track(
         cover_url = result["secure_url"]
 
     now = datetime.utcnow().isoformat()
+    album_name = album_title.strip() if album_title and album_title.strip() else title
     with get_connection() as conn:
+        album = conn.execute(
+            "SELECT id, cover_url FROM artist_albums WHERE user_id = ? AND album_title = ?",
+            (user["id"], album_name)
+        ).fetchone()
+        if album:
+            if cover_url:
+                conn.execute(
+                    "UPDATE artist_albums SET cover_url = ?, updated_at = ? WHERE id = ?",
+                    (cover_url, now, album["id"])
+                )
+            else:
+                cover_url = album["cover_url"]
+        else:
+            conn.execute(
+                "INSERT INTO artist_albums (user_id, album_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (user["id"], album_name, cover_url, now, now)
+            )
         count = conn.execute("SELECT COUNT(*) AS total FROM artist_tracks WHERE user_id = ?", (user["id"],)).fetchone()
         if int(count["total"] or 0) >= FREE_TRACK_LIMIT:
             raise HTTPException(status_code=403, detail="O plano gratuito permite até 3 músicas. Consulta os planos de artista para publicar mais.")
@@ -246,7 +276,7 @@ async def upload_artist_track(
                      download_policy, status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'free', 'pending', ?, ?)
             """, (user["id"], title, genre.strip() or "Outros",
-                  album_title.strip() if album_title else None, cover_url, key,
+                  album_name, cover_url, key,
                   mime or "application/octet-stream", len(data), now, now))
     except Exception:
         try:
