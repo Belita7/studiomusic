@@ -6946,6 +6946,9 @@ async def bitpay_webhook(
 from password_reset import router as password_reset_router
 app.include_router(password_reset_router)
 
+from artist_portal import router as artist_portal_router, init_artist_portal_schema
+app.include_router(artist_portal_router)
+
 #=============================================================
 # FRONTEND
 #=============================================================
@@ -7006,6 +7009,7 @@ async def startup_event():
     initialize_default_plans()
     migrate_international_billing()
     ensure_bitpay_webhook_table()
+    init_artist_portal_schema()
     with get_connection() as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS site_analytics_events (
