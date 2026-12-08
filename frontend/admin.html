@@ -131,6 +131,11 @@
 
             </button>
 
+            <button type="button" class="nav-item" data-view="notifications">
+                <span class="material-icons-round">notifications_active</span>
+                <span>Notificações</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="support">
                 <span class="material-icons-round">support_agent</span>
                 <span>Suporte</span>
@@ -1028,6 +1033,34 @@
             </section>
 
 
+
+            <!-- NOTIFICAÇÕES AOS UTILIZADORES -->
+            <section class="view" id="view-notifications">
+                <div class="section-intro">
+                    <div>
+                        <h2>Enviar notificações</h2>
+                        <p>Envia avisos e mensagens directamente para a área de notificações dos utilizadores.</p>
+                    </div>
+                </div>
+                <section class="panel notification-compose-panel">
+                    <form id="adminNotificationForm">
+                        <label for="notificationRecipient">Destinatário</label>
+                        <select id="notificationRecipient" required>
+                            <option value="all">Todos os utilizadores activos</option>
+                        </select>
+                        <label for="adminNotificationTitle">Título</label>
+                        <input id="adminNotificationTitle" type="text" maxlength="120" minlength="3"
+                               placeholder="Ex.: Novidade no StudioMusic.AI" required>
+                        <label for="adminNotificationMessage">Mensagem</label>
+                        <textarea id="adminNotificationMessage" rows="5" maxlength="4000"
+                                  placeholder="Escreve a mensagem que os utilizadores irão receber..." required></textarea>
+                        <div class="notification-compose-actions">
+                            <small id="adminNotificationFeedback">A mensagem aparecerá no sino de notificações do destinatário.</small>
+                            <button class="btn btn-primary" type="submit" id="sendAdminNotification">Enviar notificação</button>
+                        </div>
+                    </form>
+                </section>
+            </section>
 
             <!-- SUPORTE: TICKETS E CONVERSAS -->
             <section class="view" id="view-support">
