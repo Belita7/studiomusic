@@ -4433,6 +4433,35 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
         item["source"] = "studiomusic"
         item["download_allowed"] = False
         items.append(item)
+
+    # Músicas externas publicadas por artistas independentes.
+    with get_connection() as connection:
+        external = connection.execute("""
+            SELECT t.id, t.title, t.genre, t.album_title, t.download_policy,
+                   t.download_price, t.created_at, p.artist_name, p.avatar_url, p.cover_url
+            FROM artist_tracks t
+            INNER JOIN artist_profiles p ON p.user_id = t.user_id
+            WHERE t.status = 'approved'
+            ORDER BY t.created_at DESC, t.id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+    for track in external:
+        track_id = int(track["id"])
+        items.append({
+            "id": -track_id,
+            "title": track["title"],
+            "style": track["genre"],
+            "genre": track["genre"],
+            "album_title": track["album_title"] or "Lançamentos",
+            "owner_name": track["artist_name"],
+            "artist_name": track["artist_name"],
+            "cover_url": track["cover_url"] or track["avatar_url"],
+            "audio_url": f"/api/music-hub/artist-audio/{track_id}",
+            "download_url": f"/api/music-hub/artist-download/{track_id}" if track["download_policy"] == "free" else None,
+            "download_allowed": track["download_policy"] == "free" if track["download_policy"] == "free" else "paid",
+            "download_price": float(track["download_price"]) if track["download_price"] is not None else None,
+            "source": "artist",
+        })
     return {"success": True, "tracks": items}
 
 
