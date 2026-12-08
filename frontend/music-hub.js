@@ -172,3 +172,33 @@ hubEl("hubArtists")?.addEventListener("click", event => {
 });
 
 loadHubCatalog();
+
+async function loadSponsored(){
+ const section=hubEl("hubSponsored"),host=hubEl("hubSponsoredItems");
+ if(!section||!host)return;
+ try{
+  const data=await fetch(HUB_API+"/api/music-hub/promotions",{cache:"no-store"}).then(r=>r.json());
+  const items=data.promotions||[];
+  if(items.length){
+   host.innerHTML=items.map(p=>'<a class="hub-sponsored-item" href="#hubArtists"><b>PATROCINADO</b>'+hubEsc(p.target_label||"Conteúdo em destaque")+'</a>').join("");
+   section.hidden=false;
+  }
+ }catch(_){}
+}
+async function loadHubAds(){
+ const host=hubEl("hubAds");if(!host)return;
+ try{
+  const data=await fetch(HUB_API+"/api/music-hub/ads",{cache:"no-store"}).then(r=>r.json());
+  const ads=data.ads||[];
+  if(!ads.length)return;
+  host.innerHTML=ads.map(a=>'<a class="hub-ad-banner" href="'+hubEsc(a.target_url)+'" target="_blank" rel="noopener noreferrer" data-ad-click="'+Number(a.id)+'"><img src="'+hubEsc(a.image_url)+'" alt="'+hubEsc(a.title)+'" loading="lazy"><strong>'+hubEsc(a.title)+'</strong></a>').join("");
+  ads.forEach(a=>fetch(HUB_API+"/api/music-hub/ads/"+Number(a.id)+"/impression",{method:"POST"}).catch(()=>{}));
+ }catch(_){}
+}
+hubEl("hubAds")?.addEventListener("click",event=>{
+ const link=event.target.closest("[data-ad-click]");if(!link)return;
+ fetch(HUB_API+"/api/music-hub/ads/"+Number(link.dataset.adClick)+"/click",{method:"POST"}).catch(()=>{});
+});
+
+loadSponsored();
+loadHubAds();
