@@ -1073,6 +1073,17 @@ def mark_notification_read(notification_id: int, user=Depends(get_current_user))
         )
     return {"success": True, "updated": result.rowcount > 0}
 
+@app.delete("/api/notifications/{notification_id}")
+def delete_my_notification(notification_id: int, user=Depends(get_current_user)):
+    with get_connection() as connection:
+        result = connection.execute(
+            "DELETE FROM user_notifications WHERE id = ? AND user_id = ?",
+            (notification_id, user["id"])
+        )
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Notificação não encontrada.")
+    return {"success": True, "deleted": True}
+
 
 # ============================================================
 # SUPORTE — TICKETS E CONVERSAS
