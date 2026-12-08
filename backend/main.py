@@ -6809,17 +6809,6 @@ async def startup_event():
     print("=" * 60)
     print("StudioMusic.AI")
     print("=" * 60)
-
-@app.on_event("shutdown")
-async def shutdown_notification_cleanup():
-    global _notification_cleanup_task
-    if _notification_cleanup_task is not None:
-        _notification_cleanup_task.cancel()
-        try:
-            await _notification_cleanup_task
-        except asyncio.CancelledError:
-            pass
-        _notification_cleanup_task = None
     print(
         "Servidor: http://127.0.0.1:8000"
     )
@@ -6833,3 +6822,15 @@ async def shutdown_notification_cleanup():
         "BitPay:   " + BITPAY_ENV.upper()
     )
     print("=" * 60)
+
+
+@app.on_event("shutdown")
+async def shutdown_notification_cleanup():
+    global _notification_cleanup_task
+    if _notification_cleanup_task is not None:
+        _notification_cleanup_task.cancel()
+        try:
+            await _notification_cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _notification_cleanup_task = None
