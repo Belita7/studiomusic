@@ -3997,6 +3997,51 @@ def admin_cancel_subscription(
     }
 
 
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(user_id: int, admin=Depends(require_admin)):
+    """Elimina permanentemente uma conta normal, com verificações de segurança."""
+    if user_id == int(admin["id"]):
+        raise HTTPException(status_code=400, detail="Não podes eliminar a tua própria conta.")
+
+    try:
+        with get_connection() as connection:
+            target = connection.execute(
+                "SELECT id, is_admin FROM users WHERE id = ? FOR UPDATE",
+                (user_id,)
+            ).fetchone()
+            if not target:
+                raise HTTPException(status_code=404, detail="Utilizador não encontrado.")
+
+            if int(target.get("is_admin") or 0) == 1:
+                raise HTTPException(status_code=403, detail="Não é permitido eliminar outra conta de administrador.")
+
+            external_active = connection.execute(
+                """SELECT id FROM subscriptions
+                   WHERE user_id = ?
+                     AND LOWER(COALESCE(status, '')) = 'active'
+                     AND COALESCE(provider_subscription_id, '') <> ''
+                   LIMIT 1""",
+                (user_id,)
+            ).fetchone()
+            if external_active:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Este utilizador tem uma subscrição activa num fornecedor externo. Cancele-a primeiro."
+                )
+
+            connection.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Não foi possível eliminar o utilizador %s.", user_id)
+        raise HTTPException(
+            status_code=409,
+            detail="A conta não pode ser eliminada porque existem registos associados que exigem tratamento. Nenhum dado foi removido."
+        )
+
+    return {"success": True, "deleted_user_id": user_id, "message": "Conta eliminada permanentemente."}
+
+
 @app.patch(
     "/api/admin/users/{user_id}/active"
 )
