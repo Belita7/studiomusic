@@ -339,6 +339,7 @@ function showView(view) {
         community: "Comunidade",
         statistics: "Estatísticas",
         referrals: "Programa de convites",
+        notifications: "Notificações",
         support: "Suporte"
     };
 
@@ -1399,6 +1400,7 @@ async function loadAll(silent = false) {
         });
 
         renderAll();
+        renderNotificationRecipients();
 
         if (!errors && !silent) {
             toast("Dados actualizados com sucesso.");
@@ -1744,6 +1746,55 @@ async function handleAction(name, id) {
 
 
 /* =========================================================
+   NOTIFICAÇÕES — ENVIO ADMINISTRATIVO
+   ========================================================= */
+function renderNotificationRecipients() {
+    const select = $("notificationRecipient");
+    if (!select) return;
+    const current = select.value || "all";
+    const users = Array.isArray(state.users) ? state.users : [];
+    select.innerHTML = '<option value="all">Todos os utilizadores activos</option>' +
+        users.filter(user => yes(user.is_active) && !yes(user.is_admin)).map(user =>
+            `<option value="${Number(user.id)}">${esc(user.name || "Utilizador")} — ${esc(user.email || "")}</option>`
+        ).join("");
+    if ([...select.options].some(option => option.value === current)) select.value = current;
+}
+
+async function sendAdminNotification(event) {
+    event.preventDefault();
+    const title = $("adminNotificationTitle")?.value.trim() || "";
+    const message = $("adminNotificationMessage")?.value.trim() || "";
+    const recipient = $("notificationRecipient")?.value || "all";
+    const button = $("sendAdminNotification");
+    const feedback = $("adminNotificationFeedback");
+    if (title.length < 3 || message.length < 3) {
+        toast("Preenche o título e a mensagem.", true);
+        return;
+    }
+    if (button) button.disabled = true;
+    try {
+        const result = await request("/api/admin/notifications", {
+            method: "POST",
+            body: JSON.stringify({
+                title,
+                message,
+                user_id: recipient === "all" ? null : Number(recipient)
+            })
+        });
+        $("adminNotificationForm")?.reset();
+        renderNotificationRecipients();
+        if (feedback) feedback.textContent = result.message || "Notificação enviada.";
+        toast(result.message || "Notificação enviada.");
+    } catch (error) {
+        if (feedback) feedback.textContent = error.message;
+        toast(error.message, true);
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+
+/* =========================================================
    SUPORTE — GESTÃO DE TICKETS
    ========================================================= */
 async function loadSupportTickets() {
@@ -1857,6 +1908,9 @@ async function init() {
             );
         }
     });
+
+    $("adminNotificationForm")?.addEventListener("submit", sendAdminNotification);
+    $("notificationRecipient")?.addEventListener("focus", renderNotificationRecipients);
 
     $("adminSupportTickets")?.addEventListener("click", event => {
         const item = event.target.closest("[data-support-ticket]");
