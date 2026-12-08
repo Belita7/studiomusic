@@ -1875,3 +1875,21 @@ textarea:focus-visible {
 @media (max-width: 680px) {
     #view-subscriptions table { min-width: 760px; }
 }
+
+
+/* Composição de notificações administrativas */
+.notification-compose-panel { max-width: 760px; padding: 24px; }
+#adminNotificationForm { display: grid; gap: 10px; }
+#adminNotificationForm label { margin-top: 8px; color: var(--text-secondary, #c4c9d2); font-size: 13px; font-weight: 600; }
+#adminNotificationForm input, #adminNotificationForm select, #adminNotificationForm textarea {
+    width: 100%; min-height: 44px; padding: 11px 12px; color: inherit;
+    background: var(--input-bg, #10141c); border: 1px solid var(--border, #303744);
+    border-radius: 8px; font: inherit;
+}
+#adminNotificationForm textarea { min-height: 130px; resize: vertical; }
+.notification-compose-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; }
+.notification-compose-actions small { color: var(--text-muted, #9ba3b1); line-height: 1.4; }
+@media (max-width: 600px) {
+    .notification-compose-panel { padding: 16px; }
+    .notification-compose-actions { align-items: stretch; flex-direction: column; }
+}
