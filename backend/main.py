@@ -1050,18 +1050,6 @@ def get_my_notifications(user=Depends(get_current_user)):
     }
 
 
-@app.patch("/api/notifications/{notification_id}/read")
-def mark_notification_read(notification_id: int, user=Depends(get_current_user)):
-    now = datetime.utcnow().isoformat()
-    with get_connection() as connection:
-        result = connection.execute(
-            """UPDATE user_notifications SET read_at = ?
-               WHERE id = ? AND user_id = ? AND read_at IS NULL""",
-            (now, notification_id, user["id"])
-        )
-    return {"success": True, "updated": result.rowcount > 0}
-
-
 @app.patch("/api/notifications/read-all")
 def mark_all_notifications_read(user=Depends(get_current_user)):
     now = datetime.utcnow().isoformat()
@@ -1072,6 +1060,18 @@ def mark_all_notifications_read(user=Depends(get_current_user)):
             (now, user["id"])
         )
     return {"success": True, "updated_count": result.rowcount}
+
+
+@app.patch("/api/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, user=Depends(get_current_user)):
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        result = connection.execute(
+            """UPDATE user_notifications SET read_at = ?
+               WHERE id = ? AND user_id = ? AND read_at IS NULL""",
+            (now, notification_id, user["id"])
+        )
+    return {"success": True, "updated": result.rowcount > 0}
 
 
 # ============================================================
