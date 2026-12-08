@@ -279,6 +279,48 @@ function initializeEvents() {
     const p2pMethodSelect = document.getElementById("p2pMethod");
     if (p2pMethodSelect) p2pMethodSelect.addEventListener("change", renderP2PMethodDetails);
 
+    const notificationsButton = document.getElementById("notificationsButton");
+    const notificationsPanel = document.getElementById("notificationsPanel");
+    if (notificationsButton && notificationsPanel) {
+        notificationsButton.addEventListener("click", event => {
+            event.stopPropagation();
+            notificationsPanel.classList.toggle("hidden");
+            notificationsButton.setAttribute("aria-expanded", String(!notificationsPanel.classList.contains("hidden")));
+            if (!notificationsPanel.classList.contains("hidden")) void loadNotifications();
+        });
+        document.getElementById("markAllNotificationsRead")?.addEventListener("click", async () => {
+            const token = localStorage.getItem("access_token");
+            if (!token) return;
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/notifications/read-all`, {
+                    method: "PATCH",
+                    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+                });
+                if (!response.ok) throw new Error("Não foi possível actualizar as notificações.");
+                await loadNotifications();
+            } catch (error) { console.error(error); }
+        });
+        document.getElementById("notificationsList")?.addEventListener("click", async event => {
+            const item = event.target.closest("[data-notification-id]");
+            if (!item || item.dataset.read === "true") return;
+            const token = localStorage.getItem("access_token");
+            if (!token) return;
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/notifications/${Number(item.dataset.notificationId)}/read`, {
+                    method: "PATCH",
+                    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+                });
+                if (response.ok) await loadNotifications();
+            } catch (error) { console.error(error); }
+        });
+        document.addEventListener("click", event => {
+            if (!notificationsPanel.contains(event.target) && !notificationsButton.contains(event.target)) {
+                notificationsPanel.classList.add("hidden");
+                notificationsButton.setAttribute("aria-expanded", "false");
+            }
+        });
+    }
+
     if (userMenuButton && userDropdown) {
         userMenuButton.addEventListener("click", event => {
             event.stopPropagation();
@@ -366,6 +408,13 @@ async function loadCurrentUser() {
 
         localStorage.setItem("user", JSON.stringify(user));
         await loadModelAccess(token, user);
+        void loadNotifications();
+        if (!window.__studioNotificationsPolling) {
+            window.__studioNotificationsPolling = true;
+            window.setInterval(() => {
+                if (localStorage.getItem("access_token")) void loadNotifications();
+            }, 60000);
+        }
 
     } catch (error) {
         console.error("Erro ao carregar utilizador:", error);
@@ -377,6 +426,54 @@ async function loadCurrentUser() {
     }
 }
 
+
+function notificationEscape(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+}
+
+async function loadNotifications() {
+    const list = document.getElementById("notificationsList");
+    const badge = document.getElementById("notificationBadge");
+    const token = localStorage.getItem("access_token");
+    if (!list || !token) return;
+
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/notifications`, {
+            headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        const items = Array.isArray(data.notifications) ? data.notifications : [];
+        const unread = Number(data.unread_count || 0);
+
+        if (badge) {
+            badge.textContent = unread > 99 ? "99+" : String(unread);
+            badge.classList.toggle("hidden", unread < 1);
+        }
+
+        if (!items.length) {
+            list.innerHTML = '<p class="notifications-empty">Ainda não tens notificações.</p>';
+            return;
+        }
+
+        list.innerHTML = items.map(item => {
+            const isRead = Boolean(item.read_at);
+            const date = item.created_at ? new Date(item.created_at).toLocaleString("pt-PT") : "";
+            return `
+                <button type="button" class="notification-item ${isRead ? "is-read" : "is-unread"}"
+                        data-notification-id="${Number(item.id)}" data-read="${isRead}">
+                    <span class="notification-item-title">${notificationEscape(item.title)}</span>
+                    <span class="notification-item-message">${notificationEscape(item.message)}</span>
+                    <span class="notification-item-date">${notificationEscape(date)}</span>
+                </button>`;
+        }).join("");
+    } catch (error) {
+        console.error("Erro ao carregar notificações:", error);
+        list.innerHTML = '<p class="notifications-empty">Não foi possível carregar as notificações.</p>';
+    }
+}
 
 async function loadModelAccess(token, user = {}) {
     if (!modelInput) return;
