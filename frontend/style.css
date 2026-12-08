@@ -2363,3 +2363,45 @@ body{padding-bottom:90px}
  .global-player-buttons .global-play-button{width:38px;height:38px}
  body{padding-bottom:145px}
 }
+
+
+/* ============================================================
+   NOTIFICAÇÕES DO ADMINISTRADOR
+============================================================ */
+.notifications-container { position: relative; flex: 0 0 auto; }
+.notifications-button {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 10px; color: #e8edf5;
+    background: transparent; border: 1px solid transparent;
+}
+.notifications-button:hover { background: rgba(255,255,255,.06); border-color: var(--border-light); }
+.notifications-button .material-icons { font-size: 23px; }
+.notification-badge {
+    position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px;
+    display: flex; align-items: center; justify-content: center; border-radius: 99px;
+    background: #ef4444; color: white; font-size: 10px; font-weight: 700; line-height: 1;
+}
+.notifications-panel {
+    position: absolute; z-index: 3500; top: calc(100% + 10px); right: 0;
+    width: min(360px, calc(100vw - 24px)); max-height: min(480px, 75vh); overflow: auto;
+    padding: 12px; background: #171c25; border: 1px solid #343b49; border-radius: 12px;
+    box-shadow: 0 16px 38px rgba(0,0,0,.4);
+}
+.notifications-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 10px; border-bottom: 1px solid var(--border); }
+.notifications-panel-header strong { font-size: 14px; }
+.notifications-panel-header button { background: transparent; color: var(--accent); font-size: 11px; }
+.notifications-list { display: grid; gap: 7px; padding-top: 9px; }
+.notification-item {
+    display: grid; gap: 5px; width: 100%; padding: 10px; text-align: left;
+    border: 1px solid var(--border); border-radius: 9px; background: #11151d; color: var(--text-primary);
+}
+.notification-item.is-unread { border-left: 3px solid var(--accent); background: rgba(255,107,0,.07); }
+.notification-item-title { font-size: 13px; font-weight: 700; }
+.notification-item-message { color: var(--text-secondary); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notification-item-date { color: var(--text-muted); font-size: 10px; }
+.notifications-empty { padding: 18px 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
+@media (max-width: 560px) {
+    .notifications-panel { right: -54px; }
+    .notifications-panel-header { align-items: flex-start; }
+    .notifications-panel-header button { max-width: 125px; text-align: right; }
+}
