@@ -9,4 +9,59 @@ function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 async function load(){if(!token){location.replace("login.html?next=artist-dashboard.html");return;}try{const d=await api("/api/artist/me");const p=d.profile||{};el("artistName").value=p.artist_name||"";el("artistBio").value=p.bio||"";el("artistAvatar").value=p.avatar_url||"";el("artistCover").value=p.cover_url||"";el("planInfo").textContent="Plano gratuito: "+d.limits.tracks_used+"/"+d.limits.tracks_max+" músicas utilizadas · máximo 20 MB por ficheiro. Publicações pendentes de aprovação não aparecem no catálogo.";el("myTracks").innerHTML=d.tracks.length?d.tracks.map(t=>'<div class="portal-track"><div><strong>'+esc(t.title)+'</strong><br><small>'+esc(t.genre)+' · '+esc(t.album_title||"Lançamentos")+'</small></div><small>'+esc(t.status)+" · "+Number(t.file_size/1048576).toFixed(1)+' MB</small></div>').join(""):"Ainda não publicaste músicas.";}catch(e){status("trackStatus",e.message,"portal-error");}}
 el("profileForm").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/artist/profile",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({artist_name:el("artistName").value,bio:el("artistBio").value,avatar_url:el("artistAvatar").value||null,cover_url:el("artistCover").value||null})});status("profileStatus","Perfil guardado com sucesso.","portal-success");}catch(err){status("profileStatus",err.message,"portal-error");}});
 el("trackForm").addEventListener("submit",async e=>{e.preventDefault();const file=el("trackForm").elements.audio.files[0];if(!file)return;if(file.size>20*1024*1024){status("trackStatus","O ficheiro ultrapassa 20 MB.","portal-error");return;}const cover=el("trackForm").elements.cover_image.files[0];if(cover&&cover.size>4*1024*1024){status("trackStatus","A capa ultrapassa 4 MB.","portal-error");return;}const data=new FormData(el("trackForm"));try{status("trackStatus","A enviar áudio e a guardar a capa única do álbum...");const result=await api("/api/artist/tracks",{method:"POST",body:data});status("trackStatus",result.message,"portal-success");el("trackForm").reset();await load();}catch(err){status("trackStatus",err.message,"portal-error");}});
+
+const promoState={artist:null,tracks:[],albums:[],prices:[],methods:[]};
+function promoPrice(){
+ const kind=el("promoKind").value,days=Number(el("promoDuration").value);
+ const row=promoState.prices.find(x=>x.kind===kind&&Number(x.duration_days)===days);
+ el("promoPrice").textContent=row?"Preço: "+Number(row.price_aoa).toLocaleString("pt-PT")+" AOA":"Preço ainda não definido pelo administrador.";
+}
+function promoTargets(){
+ const kind=el("promoKind").value,select=el("promoTarget");
+ let items=[];
+ if(kind==="track")items=promoState.tracks.filter(x=>x.status==="approved").map(x=>({id:x.id,label:x.title}));
+ if(kind==="album")items=promoState.albums.map(x=>({id:x.id,label:x.album_title}));
+ if(kind==="artist"&&promoState.artist)items=[{id:"profile",label:promoState.artist.artist_name}];
+ select.innerHTML=items.length?items.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.label)+'</option>').join(""):'<option value="">Sem conteúdos disponíveis</option>';
+}
+async function renderPromoOrders(){
+ try{
+  const d=await api("/api/artist/promotions/orders");
+  const host=el("promoOrders");
+  host.innerHTML=d.orders.length?d.orders.map(o=>'<div class="portal-track"><div><strong>'+esc(o.target_label)+'</strong><br><small>'+esc(o.kind)+' · '+Number(o.duration_days)+' dias · '+Number(o.amount).toLocaleString("pt-PT")+' AOA</small></div><small>'+esc(o.status)+'</small></div>').join(""):'<p class="portal-help">Ainda não tens pedidos de promoção.</p>';
+ }catch(e){el("promoOrders").textContent=e.message;}
+}
+async function initPromotions(){
+ if(!token)return;
+ try{
+  const [artist,prices,methods]=await Promise.all([
+   api("/api/artist/me"),fetch(API+"/api/africa/promotions/prices").then(r=>r.json()),
+   api("/api/africa/promotions/payment-methods")
+  ]);
+  promoState.artist=artist.profile;promoState.tracks=artist.tracks||[];promoState.albums=artist.albums||[];
+  promoState.prices=prices.prices||[];promoState.methods=methods.methods||[];
+  el("promoMethod").innerHTML=promoState.methods.length?promoState.methods.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.label)+'</option>').join(""):'<option value="">Nenhum método configurado</option>';
+  promoTargets();promoPrice();await renderPromoOrders();
+ }catch(e){status("promoStatus",e.message,"portal-error");}
+}
+el("promoKind")?.addEventListener("change",promoTargets);
+el("promoDuration")?.addEventListener("change",promoPrice);
+el("promoKind")?.addEventListener("change",promoPrice);
+el("promoForm")?.addEventListener("submit",async e=>{
+ e.preventDefault();
+ const kind=el("promoKind").value;
+ const target=el("promoTarget").value;
+ if(!target){status("promoStatus","Não existe conteúdo disponível para promover.","portal-error");return;}
+ try{
+  status("promoStatus","A criar pedido...");
+  const result=await api("/api/artist/promotions/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,target_id:target,duration_days:Number(el("promoDuration").value),payment_method:el("promoMethod").value})});
+  const method=promoState.methods.find(m=>m.id===el("promoMethod").value);
+  let msg=result.message+" Valor: "+Number(result.amount).toLocaleString("pt-PT")+" AOA.";
+  if(method?.details)msg+=" Dados de pagamento: "+method.details;
+  if(method?.wallet_address)msg+=" Carteira: "+method.wallet_address+" ("+method.network+").";
+  status("promoStatus",msg,"portal-success");await renderPromoOrders();
+ }catch(err){status("promoStatus",err.message,"portal-error");}
+});
+
 load();
+initPromotions();
