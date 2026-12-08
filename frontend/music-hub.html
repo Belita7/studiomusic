@@ -4,28 +4,59 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#101014">
-<title>Music Hub | StudioMusic.AI</title>
+<meta name="description" content="Africa Music — descobre, ouve e acompanha artistas e músicas de África.">
+<title>Africa Music</title>
 <link rel="icon" href="studiomusic-icon.svg">
 <link rel="stylesheet" href="music-hub.css">
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
 </head>
 <body data-analytics-source="hub">
 <header class="hub-header">
-<a class="hub-brand" href="index.html"><img src="studiomusic-icon.svg" alt=""><span>StudioMusic<span>.AI</span></span></a>
-<nav><a href="index.html">StudioMusic.AI</a><a href="login.html">Entrar</a><a class="hub-publish" href="register.html">Publicar música</a></nav>
+  <a class="hub-brand" href="music-hub.html" aria-label="Africa Music - início">
+    <img src="studiomusic-icon.svg" alt="Logotipo Africa Music">
+    <span>Africa <strong>Music</strong></span>
+  </a>
+  <nav>
+    <a href="index.html">StudioMusic.AI</a>
+    <a href="login.html">Entrar</a>
+    <a class="hub-publish" id="hubPublish" href="login.html?next=artist-dashboard.html">Publicar música</a>
+  </nav>
 </header>
 <main class="hub-main">
-<section class="hub-hero">
-<p class="hub-eyebrow">DESCOBRE NOVOS SONS</p>
-<h1>Music <span>Hub</span></h1>
-<p>O espaço onde a música encontra novos ouvintes. Explora e ouve as músicas públicas da comunidade StudioMusic.AI.</p>
-<div class="hub-search"><input id="hubSearch" type="search" placeholder="Pesquisar música ou artista..." aria-label="Pesquisar"><select id="hubGenre" aria-label="Filtrar por estilo"><option value="">Todos os estilos</option></select></div>
-</section>
-<section class="hub-section">
-<div class="hub-section-heading"><div><h2>Em destaque</h2><p id="hubCount">A carregar catálogo...</p></div><button id="hubReload" type="button">Actualizar</button></div>
-<div id="hubTracks" class="hub-grid"><p class="hub-loading">A carregar músicas públicas...</p></div>
-</section>
+  <section class="hub-intro">
+    <h1>África ouve-se aqui.</h1>
+    <p>Descobre artistas, explora géneros musicais e ouve as suas músicas.</p>
+  </section>
+
+  <section class="hub-discovery" aria-label="Pesquisa e géneros musicais">
+    <label class="hub-search">
+      <span class="material-icons" aria-hidden="true">search</span>
+      <input id="hubSearch" type="search" placeholder="Pesquisar artista, álbum ou música..." autocomplete="off">
+    </label>
+    <div class="hub-genres" id="hubGenres" aria-label="Filtrar por género">
+      <button class="genre-button active" type="button" data-genre="todos">Todos</button>
+      <button class="genre-button" type="button" data-genre="gospel">Gospel</button>
+      <button class="genre-button" type="button" data-genre="kizomba">Kizomba</button>
+      <button class="genre-button" type="button" data-genre="semba">Semba</button>
+      <button class="genre-button" type="button" data-genre="hip-hop">Hip-Hop</button>
+      <button class="genre-button" type="button" data-genre="r&b">R&amp;B</button>
+      <button class="genre-button" type="button" data-genre="pop">Pop</button>
+      <button class="genre-button" type="button" data-genre="afrobeat">Afrobeat</button>
+      <button class="genre-button" type="button" data-genre="outros">Outros</button>
+    </div>
+  </section>
+
+  <section class="hub-catalog">
+    <div class="hub-section-heading">
+      <div><h2>Artistas</h2><p id="hubCount">A carregar artistas...</p></div>
+      <button id="hubReload" type="button"><span class="material-icons">refresh</span> Actualizar</button>
+    </div>
+    <div id="hubArtists" class="hub-artists">
+      <p class="hub-loading">A carregar catálogo musical...</p>
+    </div>
+  </section>
 </main>
-<footer class="hub-footer">© StudioMusic.AI · Music Hub</footer>
+<footer class="hub-footer">© Africa Music · Uma plataforma StudioMusic.AI</footer>
 <script src="site-analytics.js"></script>
 <script src="music-hub.js"></script>
 </body>
