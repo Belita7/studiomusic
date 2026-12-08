@@ -208,6 +208,22 @@ async def upload_artist_track(
         raise
     return {"success": True, "message": "Música enviada e aguarda aprovação da equipa Africa Music."}
 
+
+@router.patch("/api/admin/artist-tracks/{track_id}/moderation")
+def moderate_artist_track(track_id: int, status: str = Form(...), user=Depends(_current_artist)):
+    if not bool(user.get("is_admin", 0)):
+        raise HTTPException(status_code=403, detail="Apenas o administrador pode moderar publicações.")
+    if status not in {"approved", "rejected"}:
+        raise HTTPException(status_code=422, detail="Estado de moderação inválido.")
+    with get_connection() as conn:
+        result = conn.execute(
+            "UPDATE artist_tracks SET status = ?, updated_at = ? WHERE id = ?",
+            (status, datetime.utcnow().isoformat(), track_id)
+        )
+    if result.rowcount != 1:
+        raise HTTPException(status_code=404, detail="Publicação não encontrada.")
+    return {"success": True, "status": status}
+
 @router.get("/api/music-hub/artist-tracks")
 def public_artist_tracks(limit: int = 300):
     limit = max(1, min(int(limit), 500))
