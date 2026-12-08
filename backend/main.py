@@ -6980,6 +6980,9 @@ app.include_router(password_reset_router)
 from artist_portal import router as artist_portal_router, init_artist_portal_schema
 app.include_router(artist_portal_router)
 
+from africa_promotions import router as africa_promotions_router, init_africa_promo_schema
+app.include_router(africa_promotions_router)
+
 #=============================================================
 # FRONTEND
 #=============================================================
@@ -7041,6 +7044,7 @@ async def startup_event():
     migrate_international_billing()
     ensure_bitpay_webhook_table()
     init_artist_portal_schema()
+    init_africa_promo_schema()
     with get_connection() as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS site_analytics_events (
