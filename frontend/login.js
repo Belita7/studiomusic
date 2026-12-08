@@ -17,6 +17,11 @@ const PROFILE_ENDPOINT = `${API_BASE_URL}/auth/me`;
 const USER_PAGE = "index.html";
 const ADMIN_PAGE = "admin.html";
 
+// Destino permitido para o fluxo de publicação da Africa Music.
+// Não aceitar URLs externas vindas do parâmetro next.
+const requestedNext = new URLSearchParams(window.location.search).get("next");
+const safeNext = requestedNext === "artist-dashboard.html" ? requestedNext : null;
+
 
 // ============================================================
 // ELEMENTOS
@@ -403,15 +408,22 @@ async function loginUser(event) {
         // DEFINIR DESTINO
         // ====================================================
 
-        const destination = isAdministrator(user)
+        const destination = safeNext || (isAdministrator(user)
             ? ADMIN_PAGE
-            : USER_PAGE;
+            : USER_PAGE);
 
         // ====================================================
         // MENSAGEM DE SUCESSO
         // ====================================================
 
-        if (isAdministrator(user)) {
+        if (safeNext) {
+
+            showMessage(
+                "Sessão iniciada! A abrir a área de publicação...",
+                "success"
+            );
+
+        } else if (isAdministrator(user)) {
 
             showMessage(
                 "Administrador autenticado! A abrir o painel...",
