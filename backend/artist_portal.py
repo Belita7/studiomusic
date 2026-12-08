@@ -1,0 +1,257 @@
+"""Portal de artistas Africa Music com armazenamento de áudio no Cloudflare R2."""
+import os
+import io
+import uuid
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+import jwt
+import boto3
+from botocore.config import Config
+from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from database import get_connection, get_user_by_id
+
+logger = logging.getLogger("studiomusic.artist_portal")
+router = APIRouter(tags=["Africa Music - Artistas"])
+
+MAX_TRACK_BYTES = 20 * 1024 * 1024
+FREE_TRACK_LIMIT = 3
+ALLOWED_AUDIO_TYPES = {
+    "audio/mpeg", "audio/mp3", "audio/mp4", "audio/aac",
+    "audio/wav", "audio/x-wav", "audio/ogg", "audio/flac",
+    "audio/webm"
+}
+ALLOWED_EXTENSIONS = {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".webm"}
+
+class ArtistProfileUpdate(BaseModel):
+    artist_name: str = Field(min_length=2, max_length=100)
+    bio: str = Field(default="", max_length=1500)
+    avatar_url: Optional[str] = Field(default=None, max_length=1000)
+    cover_url: Optional[str] = Field(default=None, max_length=1000)
+
+def _r2_client():
+    account = os.getenv("R2_ACCOUNT_ID", "").strip()
+    access = os.getenv("R2_ACCESS_KEY_ID", "").strip()
+    secret = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
+    endpoint = os.getenv("R2_ENDPOINT", "").strip()
+    if not all((account, access, secret, endpoint)):
+        raise HTTPException(status_code=503, detail="O armazenamento R2 não está totalmente configurado.")
+    expected = f"https://{account}.r2.cloudflarestorage.com"
+    if endpoint.rstrip("/") != expected:
+        raise HTTPException(status_code=503, detail="R2_ENDPOINT não corresponde ao R2_ACCOUNT_ID configurado.")
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id=access,
+        aws_secret_access_key=secret,
+        region_name="auto",
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"})
+    )
+
+def _bucket():
+    value = os.getenv("R2_BUCKET_NAME", "").strip()
+    if not value:
+        raise HTTPException(status_code=503, detail="R2_BUCKET_NAME não está configurado.")
+    return value
+
+def _current_artist(authorization: Optional[str] = Header(default=None, alias="Authorization")):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Inicia sessão para aceder à área de artista.")
+    token = authorization[7:].strip()
+    try:
+        payload = jwt.decode(token, os.getenv("JWT_SECRET_KEY", ""), algorithms=["HS256"])
+        user_id = int(payload.get("user_id") or payload.get("sub"))
+    except Exception:
+        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
+    user = get_user_by_id(user_id)
+    if not user or not user.get("is_active", 1):
+        raise HTTPException(status_code=401, detail="Conta não encontrada ou inativa.")
+    return user
+
+def init_artist_portal_schema():
+    with get_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS artist_profiles (
+                user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                artist_name TEXT NOT NULL,
+                bio TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT,
+                cover_url TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS artist_tracks (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                genre TEXT NOT NULL DEFAULT 'Outros',
+                album_title TEXT,
+                object_key TEXT NOT NULL UNIQUE,
+                mime_type TEXT NOT NULL,
+                file_size BIGINT NOT NULL,
+                download_policy TEXT NOT NULL DEFAULT 'free' CHECK (download_policy IN ('free','paid')),
+                download_price NUMERIC(12,2),
+                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+                play_count BIGINT NOT NULL DEFAULT 0,
+                download_count BIGINT NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_tracks_public ON artist_tracks(status, created_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_tracks_owner ON artist_tracks(user_id, created_at DESC)")
+
+@router.get("/api/artist/me")
+def artist_dashboard(user=Depends(_current_artist)):
+    with get_connection() as conn:
+        profile = conn.execute("SELECT * FROM artist_profiles WHERE user_id = ?", (user["id"],)).fetchone()
+        tracks = conn.execute("""
+            SELECT id, title, genre, album_title, file_size, download_policy,
+                   download_price, status, play_count, download_count, created_at
+            FROM artist_tracks WHERE user_id = ? ORDER BY created_at DESC, id DESC
+        """, (user["id"],)).fetchall()
+    return {
+        "success": True,
+        "profile": dict(profile) if profile else None,
+        "tracks": [dict(row) for row in tracks],
+        "limits": {"plan": "free", "tracks_max": FREE_TRACK_LIMIT, "track_size_max_mb": 20,
+                   "tracks_used": len(tracks)}
+    }
+
+@router.put("/api/artist/profile")
+def update_artist_profile(data: ArtistProfileUpdate, user=Depends(_current_artist)):
+    now = datetime.utcnow().isoformat()
+    artist_name = data.artist_name.strip()
+    if not artist_name:
+        raise HTTPException(status_code=422, detail="O nome artístico é obrigatório.")
+    with get_connection() as conn:
+        conn.execute("""
+            INSERT INTO artist_profiles (user_id, artist_name, bio, avatar_url, cover_url, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET
+                artist_name = EXCLUDED.artist_name,
+                bio = EXCLUDED.bio,
+                avatar_url = EXCLUDED.avatar_url,
+                cover_url = EXCLUDED.cover_url,
+                updated_at = EXCLUDED.updated_at
+        """, (user["id"], artist_name, data.bio.strip(), data.avatar_url, data.cover_url, now, now))
+    return {"success": True, "message": "Perfil de artista guardado."}
+
+@router.post("/api/artist/tracks")
+async def upload_artist_track(
+    title: str = Form(..., min_length=1, max_length=120),
+    genre: str = Form(default="Outros", max_length=40),
+    album_title: Optional[str] = Form(default=None, max_length=120),
+    download_policy: str = Form(default="free"),
+    download_price: Optional[float] = Form(default=None, gt=0),
+    audio: UploadFile = File(...),
+    user=Depends(_current_artist)
+):
+    title = title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="O título da música é obrigatório.")
+    if download_policy not in {"free", "paid"}:
+        raise HTTPException(status_code=422, detail="Política de download inválida.")
+    if download_policy == "paid":
+        if download_price is None or download_price <= 0:
+            raise HTTPException(status_code=422, detail="Indica um preço válido para o download pago.")
+        # Checkout e cobrança de downloads ainda não estão ativos.
+        raise HTTPException(status_code=501, detail="Downloads pagos serão ativados quando o sistema de pagamentos do Africa Music estiver integrado. Por enquanto, publica com download gratuito.")
+    filename = Path(audio.filename or "").name
+    extension = Path(filename).suffix.lower()
+    mime = (audio.content_type or "").lower()
+    if extension not in ALLOWED_EXTENSIONS or (mime and mime not in ALLOWED_AUDIO_TYPES and not mime.startswith("application/octet-stream")):
+        raise HTTPException(status_code=415, detail="Formato de áudio não suportado. Usa MP3, M4A, AAC, WAV, OGG ou FLAC.")
+    data = await audio.read(MAX_TRACK_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="O ficheiro está vazio.")
+    if len(data) > MAX_TRACK_BYTES:
+        raise HTTPException(status_code=413, detail="O limite é 20 MB por música no plano gratuito.")
+    now = datetime.utcnow().isoformat()
+    with get_connection() as conn:
+        count = conn.execute("SELECT COUNT(*) AS total FROM artist_tracks WHERE user_id = ?", (user["id"],)).fetchone()
+        if int(count["total"] or 0) >= FREE_TRACK_LIMIT:
+            raise HTTPException(status_code=403, detail="O plano gratuito permite até 3 músicas. Consulta os planos de artista para publicar mais.")
+    key = f"artists/{int(user['id'])}/{uuid.uuid4().hex}{extension}"
+    client = _r2_client()
+    try:
+        client.put_object(
+            Bucket=_bucket(), Key=key, Body=data,
+            ContentType=mime or "application/octet-stream",
+            Metadata={"owner-id": str(user["id"]), "original-name": filename[:180]}
+        )
+    except Exception:
+        logger.exception("Falha ao enviar áudio para Cloudflare R2.")
+        raise HTTPException(status_code=502, detail="Não foi possível guardar o áudio no Cloudflare R2. Verifica as credenciais e permissões do bucket.")
+    try:
+        with get_connection() as conn:
+            conn.execute("""
+                INSERT INTO artist_tracks
+                    (user_id, title, genre, album_title, object_key, mime_type, file_size,
+                     download_policy, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'free', 'pending', ?, ?)
+            """, (user["id"], title, genre.strip() or "Outros",
+                  album_title.strip() if album_title else None, key,
+                  mime or "application/octet-stream", len(data), now, now))
+    except Exception:
+        try:
+            client.delete_object(Bucket=_bucket(), Key=key)
+        except Exception:
+            logger.exception("Não foi possível limpar o objeto R2 após falha ao gravar metadados.")
+        raise
+    return {"success": True, "message": "Música enviada e aguarda aprovação da equipa Africa Music."}
+
+@router.get("/api/music-hub/artist-tracks")
+def public_artist_tracks(limit: int = 300):
+    limit = max(1, min(int(limit), 500))
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT t.id, t.title, t.genre, t.album_title, t.download_policy,
+                   t.download_price, t.play_count, t.download_count, t.created_at,
+                   p.artist_name, p.avatar_url, p.cover_url
+            FROM artist_tracks t
+            INNER JOIN artist_profiles p ON p.user_id = t.user_id
+            WHERE t.status = 'approved'
+            ORDER BY t.created_at DESC, t.id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+    return {"success": True, "tracks": [dict(row) for row in rows]}
+
+def _artist_audio_response(track_id: int, as_download: bool = False):
+    with get_connection() as conn:
+        row = conn.execute("""
+            SELECT id, object_key, mime_type, title, download_policy
+            FROM artist_tracks WHERE id = ? AND status = 'approved'
+        """, (track_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Música não encontrada.")
+        if as_download and row["download_policy"] != "free":
+            raise HTTPException(status_code=403, detail="Esta música não está disponível para download gratuito.")
+        conn.execute("UPDATE artist_tracks SET " + ("download_count" if as_download else "play_count") + " = " + ("download_count" if as_download else "play_count") + " + 1 WHERE id = ?", (track_id,))
+    try:
+        obj = _r2_client().get_object(Bucket=_bucket(), Key=row["object_key"])
+        body = obj["Body"]
+    except Exception:
+        logger.exception("Falha ao ler áudio do Cloudflare R2.")
+        raise HTTPException(status_code=502, detail="Não foi possível obter o áudio.")
+    safe_title = "".join(c for c in row["title"] if c.isalnum() or c in " -_").strip()[:100] or "musica"
+    headers = {
+        "Content-Disposition": ("attachment" if as_download else "inline") + f'; filename="{safe_title}.mp3"',
+        "Cache-Control": "public, max-age=120"
+    }
+    return StreamingResponse(body, media_type=row["mime_type"], headers=headers)
+
+@router.get("/api/music-hub/artist-audio/{track_id}")
+def stream_artist_audio(track_id: int):
+    return _artist_audio_response(track_id, False)
+
+@router.get("/api/music-hub/artist-download/{track_id}")
+def download_artist_audio(track_id: int):
+    return _artist_audio_response(track_id, True)
