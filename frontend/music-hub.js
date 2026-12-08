@@ -1,50 +1,162 @@
 "use strict";
 const HUB_API = "https://studiomusic.onrender.com";
 let hubTracks = [];
+let selectedGenre = "todos";
+let activeAudio = null;
+let activeButton = null;
+
 const hubEl = id => document.getElementById(id);
 const hubEsc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function renderHubTracks() {
-    const query = (hubEl("hubSearch")?.value || "").trim().toLowerCase();
-    const genre = hubEl("hubGenre")?.value || "";
-    const filtered = hubTracks.filter(track => {
-        const haystack = [track.title, track.owner_name, track.style, track.prompt].join(" ").toLowerCase();
-        return (!query || haystack.includes(query)) && (!genre || String(track.style || "") === genre);
+const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const artistOf = track => track.owner_name || track.artist_name || "Artista independente";
+const genreOf = track => track.style || track.genre || "Outros";
+const trackId = track => Number(track.id);
+const audioUrl = track => track.audio_url || track.stream_url || "";
+
+function filteredTracks() {
+  const query = normalize(hubEl("hubSearch")?.value || "");
+  return hubTracks.filter(track => {
+    const text = normalize([track.title, artistOf(track), track.album_title, track.album, genreOf(track)].join(" "));
+    const genre = normalize(genreOf(track));
+    const genreMatch = selectedGenre === "todos" ||
+      (selectedGenre === "outros" ? !["gospel","kizomba","semba","hip-hop","r&b","pop","afrobeat"].some(g => genre.includes(g)) : genre.includes(normalize(selectedGenre)));
+    return (!query || text.includes(query)) && genreMatch;
+  });
+}
+
+function groupByArtist(tracks) {
+  const groups = new Map();
+  tracks.forEach(track => {
+    const name = artistOf(track);
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(track);
+  });
+  return [...groups.entries()].sort((a,b) => a[0].localeCompare(b[0], "pt"));
+}
+
+function stopActiveAudio() {
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio.currentTime = 0;
+  }
+  if (activeButton) {
+    activeButton.innerHTML = '<span class="material-icons">play_arrow</span>';
+    activeButton.setAttribute("aria-label", "Reproduzir música");
+  }
+  activeAudio = null;
+  activeButton = null;
+}
+
+function playTrack(track, button) {
+  const src = audioUrl(track);
+  if (!src) return;
+  if (activeButton === button && activeAudio && !activeAudio.paused) {
+    activeAudio.pause();
+    button.innerHTML = '<span class="material-icons">play_arrow</span>';
+    button.setAttribute("aria-label", "Reproduzir música");
+    return;
+  }
+  stopActiveAudio();
+  const audio = new Audio(src);
+  audio.preload = "none";
+  activeAudio = audio;
+  activeButton = button;
+  button.innerHTML = '<span class="material-icons">pause</span>';
+  button.setAttribute("aria-label", "Pausar música");
+  audio.play().then(() => {
+    if (window.StudioMusicAnalytics) {
+      window.StudioMusicAnalytics.track("play_start", "hub", "/music-hub.html", trackId(track));
+    }
+  }).catch(() => {
+    stopActiveAudio();
+    window.alert("Não foi possível reproduzir esta música. Tenta novamente.");
+  });
+  audio.addEventListener("ended", stopActiveAudio);
+  audio.addEventListener("pause", () => {
+    if (activeAudio === audio && audio.currentTime > 0 && !audio.ended && activeButton) {
+      activeButton.innerHTML = '<span class="material-icons">play_arrow</span>';
+      activeButton.setAttribute("aria-label", "Reproduzir música");
+    }
+  });
+}
+
+function downloadMarkup(track) {
+  // Só disponibiliza download quando o backend autoriza explicitamente.
+  // As músicas internas do StudioMusic.AI permanecem apenas para streaming.
+  if (track.download_allowed === true && track.download_url) {
+    return '<a class="track-download" href="' + hubEsc(track.download_url) + '" download aria-label="Descarregar ' + hubEsc(track.title || "música") + '" title="Descarregar gratuitamente"><span class="material-icons">download</span></a>';
+  }
+  if (track.download_allowed === "paid" || track.download_price) {
+    return '<span class="track-download locked" title="Download pago"><span class="material-icons">lock</span></span>';
+  }
+  return "";
+}
+
+function renderArtists() {
+  const tracks = filteredTracks();
+  const groups = groupByArtist(tracks);
+  hubEl("hubCount").textContent = groups.length + " artista(s) · " + tracks.length + " música(s)";
+  const host = hubEl("hubArtists");
+  if (!groups.length) {
+    host.innerHTML = '<p class="hub-empty">Não foram encontrados artistas ou músicas para esta pesquisa.</p>';
+    return;
+  }
+  host.innerHTML = groups.map(([artist, songs]) => {
+    const first = songs.find(t => t.cover_url || t.album_cover_url || t.cover) || songs[0];
+    const cover = first.cover_url || first.album_cover_url || first.cover || "studiomusic-icon.svg";
+    const albums = new Map();
+    songs.forEach(song => {
+      const albumName = song.album_title || song.album || "Lançamentos";
+      if (!albums.has(albumName)) albums.set(albumName, []);
+      albums.get(albumName).push(song);
     });
-    hubEl("hubCount").textContent = filtered.length + " música(s) disponível(is)";
-    const host = hubEl("hubTracks");
-    if (!filtered.length) {
-        host.innerHTML = '<p class="hub-empty">Não foram encontradas músicas para esta pesquisa.</p>';
-        return;
-    }
-    host.innerHTML = filtered.map(track => {
-        const cover = track.cover_url || "studiomusic-icon.svg";
-        const audio = track.audio_url ? '<audio class="hub-audio" controls controlsList="nodownload" preload="none" data-song-id="' + Number(track.id) + '" src="' + hubEsc(track.audio_url) + '"></audio>' : '<p class="hub-style">Áudio indisponível.</p>';
-        return '<article class="hub-card"><img class="hub-cover" src="' + hubEsc(cover) + '" alt="Capa de ' + hubEsc(track.title || "Música") + '" loading="lazy"><div class="hub-card-body"><span class="hub-tag">STUDIOMUSIC.AI</span><h3>' + hubEsc(track.title || "Sem título") + '</h3><p class="hub-artist">' + hubEsc(track.owner_name || "Artista StudioMusic") + '</p><p class="hub-style">' + hubEsc(track.style || "Música") + '</p>' + audio + '</div></article>';
+    const albumMarkup = [...albums.entries()].map(([albumName, albumSongs]) => {
+      const albumTrack = albumSongs.find(t => t.cover_url || t.album_cover_url || t.cover) || albumSongs[0];
+      const albumCover = albumTrack.cover_url || albumTrack.album_cover_url || albumTrack.cover || cover;
+      return '<section class="artist-album">' +
+        '<div class="album-heading"><img src="' + hubEsc(albumCover) + '" alt="Capa do álbum ' + hubEsc(albumName) + '" loading="lazy"><div><h4>' + hubEsc(albumName) + '</h4><span>' + albumSongs.length + ' música(s)</span></div></div>' +
+        '<ul class="artist-track-list">' + albumSongs.map(track => {
+          const playable = !!audioUrl(track);
+          return '<li class="artist-track">' +
+            '<button class="track-play" type="button" data-play-id="' + trackId(track) + '" ' + (playable ? '' : 'disabled') + ' aria-label="Reproduzir ' + hubEsc(track.title || "música") + '"><span class="material-icons">play_arrow</span></button>' +
+            '<span class="track-title">' + hubEsc(track.title || "Sem título") + '<small>' + hubEsc(genreOf(track)) + '</small></span>' +
+            downloadMarkup(track) +
+          '</li>';
+        }).join("") + '</ul></section>';
     }).join("");
+    return '<article class="artist-column"><header class="artist-heading"><h3>' + hubEsc(artist) + '</h3><span>' + songs.length + ' faixa(s)</span></header><img class="artist-main-cover" src="' + hubEsc(cover) + '" alt="Capa de ' + hubEsc(artist) + '" loading="lazy">' + albumMarkup + '</article>';
+  }).join("");
 }
+
 async function loadHubCatalog() {
-    const host = hubEl("hubTracks");
-    host.innerHTML = '<p class="hub-loading">A carregar músicas públicas...</p>';
-    try {
-        const response = await fetch(HUB_API + "/api/music-hub/catalog?limit=300");
-        if (!response.ok) throw new Error("Não foi possível carregar o catálogo.");
-        const data = await response.json();
-        hubTracks = Array.isArray(data.tracks) ? data.tracks : [];
-        const genres = [...new Set(hubTracks.map(t => String(t.style || "").trim()).filter(Boolean))].sort();
-        hubEl("hubGenre").innerHTML = '<option value="">Todos os estilos</option>' + genres.map(g => '<option value="' + hubEsc(g) + '">' + hubEsc(g) + '</option>').join("");
-        renderHubTracks();
-    } catch (error) {
-        host.innerHTML = '<p class="hub-empty">' + hubEsc(error.message) + '</p>';
-        hubEl("hubCount").textContent = "Catálogo indisponível";
-    }
+  const host = hubEl("hubArtists");
+  host.innerHTML = '<p class="hub-loading">A carregar catálogo musical...</p>';
+  try {
+    const response = await fetch(HUB_API + "/api/music-hub/catalog?limit=300", {cache:"no-store"});
+    if (!response.ok) throw new Error("Não foi possível carregar o catálogo.");
+    const data = await response.json();
+    hubTracks = Array.isArray(data.tracks) ? data.tracks : [];
+    renderArtists();
+  } catch (error) {
+    host.innerHTML = '<p class="hub-empty">' + hubEsc(error.message) + '</p>';
+    hubEl("hubCount").textContent = "Catálogo indisponível";
+  }
 }
-hubEl("hubSearch")?.addEventListener("input", renderHubTracks);
-hubEl("hubGenre")?.addEventListener("change", renderHubTracks);
+
+hubEl("hubSearch")?.addEventListener("input", renderArtists);
 hubEl("hubReload")?.addEventListener("click", loadHubCatalog);
-hubEl("hubTracks")?.addEventListener("play", event => {
-    const audio = event.target.closest("audio[data-song-id]");
-    if (audio && window.StudioMusicAnalytics) {
-        window.StudioMusicAnalytics.track("play_start", "hub", "/music-hub.html", Number(audio.dataset.songId));
-    }
-}, true);
+hubEl("hubGenres")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-genre]");
+  if (!button) return;
+  selectedGenre = button.dataset.genre || "todos";
+  hubEl("hubGenres").querySelectorAll(".genre-button").forEach(item => item.classList.toggle("active", item === button));
+  renderArtists();
+});
+hubEl("hubArtists")?.addEventListener("click", event => {
+  const button = event.target.closest("[data-play-id]");
+  if (!button) return;
+  const track = hubTracks.find(item => trackId(item) === Number(button.dataset.playId));
+  if (track) playTrack(track, button);
+});
+
 loadHubCatalog();
