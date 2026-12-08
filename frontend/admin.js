@@ -775,7 +775,10 @@ function renderUsers() {
                                         active
                                             ? "Bloquear utilizador"
                                             : "Desbloquear utilizador"
-                                    )
+                                    ) +
+                                    (!admin
+                                        ? action("delete-user", user.id, "delete", "Eliminar utilizador")
+                                        : "")
                             }
                         </div>
                     </td>
@@ -1625,6 +1628,22 @@ async function handleAction(name, id) {
         };
     }
 
+    else if (name === "delete-user" && user) {
+        if (Number(user.id) === Number(state.me?.id) || yes(user.is_admin)) {
+            toast("Esta conta não pode ser eliminada por esta acção.", true);
+            return;
+        }
+
+        config = {
+            title: "Eliminar utilizador permanentemente",
+            message: `Confirma a eliminação permanente da conta de ${user.name || user.email}? Os dados associados que a base de dados permitir eliminar também serão removidos. Esta operação não pode ser desfeita.`,
+            confirmText: "Eliminar conta",
+            danger: true
+        };
+
+        path = `/api/admin/users/${id}`;
+        options = { method: "DELETE" };
+    }
     else if (name === "toggle-public" && song) {
         const publish = !yes(song.is_public);
 
