@@ -1897,6 +1897,9 @@ async function handleAction(name, id) {
         toast("Operação realizada com sucesso.");
 
         await loadAll(true);
+        // Actualiza também o contador de moderação logo ao abrir o painel,
+        // sem obrigar o administrador a entrar primeiro na secção Africa Music.
+        loadAfricaTracks().catch(error => console.warn("Falha ao actualizar a fila Africa Music:", error));
     } catch (error) {
         console.error("Erro na operação administrativa:", error);
 
