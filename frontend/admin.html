@@ -131,6 +131,12 @@
 
             </button>
 
+            <button type="button" class="nav-item" data-view="africa-music">
+                <span class="material-icons-round">library_music</span>
+                <span>Moderação Africa Music</span>
+                <span class="nav-count" id="africaPendingCount">0</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="notifications">
                 <span class="material-icons-round">notifications_active</span>
                 <span>Notificações</span>
@@ -1035,6 +1041,40 @@
             </section>
 
 
+
+            <!-- MODERAÇÃO DAS PUBLICAÇÕES EXTERNAS AFRICA MUSIC -->
+            <section class="view" id="view-africa-music">
+                <div class="section-intro">
+                    <div>
+                        <h2>Moderação Africa Music</h2>
+                        <p>Ouve as músicas enviadas por artistas independentes e decide se podem entrar no catálogo público.</p>
+                    </div>
+                    <button class="btn btn-secondary" type="button" id="africaTracksRefresh">Actualizar</button>
+                </div>
+                <div class="mini-stats">
+                    <div><span>Aguardam aprovação</span><strong id="africaPendingTotal">0</strong></div>
+                    <div><span>Aprovadas</span><strong id="africaApprovedTotal">0</strong></div>
+                    <div><span>Rejeitadas</span><strong id="africaRejectedTotal">0</strong></div>
+                </div>
+                <section class="panel">
+                    <div class="toolbar">
+                        <div class="search-box">
+                            <span class="material-icons-round">search</span>
+                            <input id="africaTrackSearch" type="search" placeholder="Pesquisar música ou artista..." autocomplete="off">
+                        </div>
+                        <select id="africaTrackStatus" class="select-control">
+                            <option value="pending">Aguardam aprovação</option>
+                            <option value="approved">Aprovadas</option>
+                            <option value="rejected">Rejeitadas</option>
+                            <option value="all">Todas</option>
+                        </select>
+                    </div>
+                    <div id="africaTrackList" class="community-list">
+                        <p class="muted">A carregar publicações...</p>
+                    </div>
+                    <div class="table-empty hidden" id="africaTrackEmpty">Não existem publicações neste filtro.</div>
+                </section>
+            </section>
 
             <!-- NOTIFICAÇÕES AOS UTILIZADORES -->
             <section class="view" id="view-notifications">
