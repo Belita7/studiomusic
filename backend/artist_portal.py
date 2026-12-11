@@ -312,9 +312,9 @@ def public_artist_tracks(limit: int = 300):
     limit = max(1, min(int(limit), 500))
     with get_connection() as conn:
         rows = conn.execute("""
-            SELECT t.id, t.title, t.genre, t.album_title, t.download_policy,
-                   t.download_price, t.play_count, t.download_count, t.created_at,
-                   p.artist_name, p.avatar_url, p.cover_url
+            SELECT t.id, t.user_id, t.title, t.genre, t.album_title, t.cover_url AS album_cover_url,
+                   t.download_policy, t.download_price, t.play_count, t.download_count, t.created_at,
+                   p.artist_name, p.bio, p.avatar_url, p.cover_url AS artist_cover_url
             FROM artist_tracks t
             INNER JOIN artist_profiles p ON p.user_id = t.user_id
             WHERE t.status = 'approved'
@@ -354,3 +354,81 @@ def stream_artist_audio(track_id: int):
 @router.get("/api/music-hub/artist-download/{track_id}")
 def download_artist_audio(track_id: int):
     return _artist_audio_response(track_id, True)
+
+
+@router.get("/api/music-hub/artists")
+def public_artist_directory():
+    """Lista artistas com pelo menos uma música aprovada."""
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT p.user_id, p.artist_name, p.bio, p.avatar_url, p.cover_url,
+                   COUNT(t.id) AS tracks_count,
+                   COALESCE(SUM(t.play_count), 0) AS plays_count,
+                   COALESCE(SUM(t.download_count), 0) AS downloads_count,
+                   (SELECT COUNT(*) FROM user_follows f WHERE f.following_id = p.user_id) AS followers_count
+            FROM artist_profiles p
+            INNER JOIN artist_tracks t ON t.user_id = p.user_id AND t.status = 'approved'
+            GROUP BY p.user_id, p.artist_name, p.bio, p.avatar_url, p.cover_url
+            ORDER BY p.artist_name
+        """).fetchall()
+    return {"success": True, "artists": [dict(row) for row in rows]}
+
+
+@router.get("/api/music-hub/artists/{artist_id}")
+def public_artist_profile(artist_id: int):
+    """Perfil público e catálogo aprovado de um artista."""
+    with get_connection() as conn:
+        profile = conn.execute("""
+            SELECT p.user_id, p.artist_name, p.bio, p.avatar_url, p.cover_url,
+                   (SELECT COUNT(*) FROM user_follows f WHERE f.following_id = p.user_id) AS followers_count
+            FROM artist_profiles p
+            WHERE p.user_id = ?
+        """, (artist_id,)).fetchone()
+        if not profile:
+            raise HTTPException(status_code=404, detail="Artista não encontrado.")
+        tracks = conn.execute("""
+            SELECT id, title, genre, album_title, cover_url AS album_cover_url,
+                   download_policy, play_count, download_count, created_at
+            FROM artist_tracks
+            WHERE user_id = ? AND status = 'approved'
+            ORDER BY created_at DESC, id DESC
+        """, (artist_id,)).fetchall()
+    return {
+        "success": True,
+        "profile": dict(profile),
+        "tracks": [{
+            **dict(track),
+            "audio_url": f"/api/music-hub/artist-audio/{track['id']}",
+            "download_url": f"/api/music-hub/artist-download/{track['id']}",
+            "download_allowed": track["download_policy"] == "free"
+        } for track in tracks],
+        "stats": {
+            "tracks_count": len(tracks),
+            "plays_count": sum(int(t["play_count"] or 0) for t in tracks),
+            "downloads_count": sum(int(t["download_count"] or 0) for t in tracks)
+        }
+    }
+
+
+@router.post("/api/music-hub/artists/{artist_id}/follow")
+def follow_public_artist(artist_id: int, user=Depends(_current_artist)):
+    if int(user["id"]) == int(artist_id):
+        raise HTTPException(status_code=400, detail="Não podes seguir o teu próprio perfil.")
+    with get_connection() as conn:
+        exists = conn.execute("SELECT user_id FROM artist_profiles WHERE user_id = ?", (artist_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Artista não encontrado.")
+        conn.execute(
+            "INSERT INTO user_follows (follower_id, following_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (user["id"], artist_id)
+        )
+        count = conn.execute("SELECT COUNT(*) AS total FROM user_follows WHERE following_id = ?", (artist_id,)).fetchone()
+    return {"success": True, "following": True, "followers_count": int(count["total"] or 0)}
+
+
+@router.delete("/api/music-hub/artists/{artist_id}/follow")
+def unfollow_public_artist(artist_id: int, user=Depends(_current_artist)):
+    with get_connection() as conn:
+        conn.execute("DELETE FROM user_follows WHERE follower_id = ? AND following_id = ?", (user["id"], artist_id))
+        count = conn.execute("SELECT COUNT(*) AS total FROM user_follows WHERE following_id = ?", (artist_id,)).fetchone()
+    return {"success": True, "following": False, "followers_count": int(count["total"] or 0)}
