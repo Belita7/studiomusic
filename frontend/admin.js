@@ -381,7 +381,7 @@ async function loadMusicHubAnalytics() {
         set("hubReturningVisitors", Number(data.returning_visitors || 0).toLocaleString("pt-PT"));
         set("hubPublicTracks", Number(data.public_studiomusic_tracks || 0).toLocaleString("pt-PT"));
         if (sourceTable) sourceTable.innerHTML = (data.sources || []).map(item => (
-            "<tr><td>" + esc(item.source === "hub" ? "Music Hub" : "StudioMusic.AI") +
+            "<tr><td>" + esc(item.source === "hub" ? "Africa Music" : "StudioMusic.AI") +
             "</td><td>" + Number(item.visitors || 0) +
             "</td><td>" + Number(item.page_views || 0) +
             "</td><td>" + Number(item.plays || 0) + "</td></tr>"
