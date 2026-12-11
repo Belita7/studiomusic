@@ -138,11 +138,26 @@ def artist_dashboard(user=Depends(_current_artist)):
             SELECT id, album_title, cover_url FROM artist_albums
             WHERE user_id = ? ORDER BY updated_at DESC, id DESC
         """, (user["id"],)).fetchall()
+        followers = conn.execute(
+            "SELECT COUNT(*) AS total FROM user_follows WHERE following_id = ?",
+            (user["id"],)
+        ).fetchone()
+    approved_tracks = [row for row in tracks if row["status"] == "approved"]
+    stats = {
+        "tracks_total": len(tracks),
+        "tracks_approved": len(approved_tracks),
+        "tracks_pending": sum(1 for row in tracks if row["status"] == "pending"),
+        "tracks_rejected": sum(1 for row in tracks if row["status"] == "rejected"),
+        "plays_total": sum(int(row["play_count"] or 0) for row in approved_tracks),
+        "downloads_total": sum(int(row["download_count"] or 0) for row in approved_tracks),
+        "followers_total": int(followers["total"] or 0)
+    }
     return {
         "success": True,
         "profile": dict(profile) if profile else None,
         "albums": [dict(row) for row in albums],
         "tracks": [dict(row) for row in tracks],
+        "stats": stats,
         "limits": {"plan": "free", "tracks_max": FREE_TRACK_LIMIT, "track_size_max_mb": 20,
                    "tracks_used": len(tracks)}
     }
