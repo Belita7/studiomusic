@@ -307,6 +307,69 @@ async def upload_artist_track(
     return {"success": True, "message": "Música enviada e aguarda aprovação da equipa Africa Music."}
 
 
+@router.get("/api/admin/artist-tracks")
+def admin_artist_tracks(status: str = "pending", user=Depends(_current_artist)):
+    """Fila administrativa de moderação das publicações externas do Africa Music."""
+    if not bool(user.get("is_admin", 0)):
+        raise HTTPException(status_code=403, detail="Apenas o administrador pode consultar as publicações.")
+    allowed = {"pending", "approved", "rejected", "all"}
+    if status not in allowed:
+        raise HTTPException(status_code=422, detail="Filtro de estado inválido.")
+    where = "" if status == "all" else "WHERE t.status = ?"
+    params = () if status == "all" else (status,)
+    with get_connection() as conn:
+        rows = conn.execute(f"""
+            SELECT t.id, t.user_id, t.title, t.genre, t.album_title, t.cover_url,
+                   t.file_size, t.download_policy, t.download_price, t.status,
+                   t.play_count, t.download_count, t.created_at, t.updated_at,
+                   COALESCE(p.artist_name, u.name, u.username, u.email, 'Artista') AS artist_name,
+                   p.avatar_url
+            FROM artist_tracks t
+            LEFT JOIN artist_profiles p ON p.user_id = t.user_id
+            LEFT JOIN users u ON u.id = t.user_id
+            {where}
+            ORDER BY CASE t.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
+                     t.created_at DESC, t.id DESC
+            LIMIT 500
+        """, params).fetchall()
+    tracks = [dict(row) for row in rows]
+    return {
+        "success": True,
+        "tracks": tracks,
+        "counts": {
+            "pending": sum(1 for row in tracks if row["status"] == "pending"),
+            "approved": sum(1 for row in tracks if row["status"] == "approved"),
+            "rejected": sum(1 for row in tracks if row["status"] == "rejected")
+        }
+    }
+
+
+@router.get("/api/admin/artist-tracks/{track_id}/preview")
+def admin_artist_track_preview(track_id: int, user=Depends(_current_artist)):
+    """Pré-escuta administrativa, incluindo faixas ainda pendentes."""
+    if not bool(user.get("is_admin", 0)):
+        raise HTTPException(status_code=403, detail="Apenas o administrador pode ouvir esta publicação.")
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT object_key, mime_type FROM artist_tracks WHERE id = ?",
+            (track_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Publicação não encontrada.")
+    try:
+        obj = _r2_client().get_object(Bucket=_bucket(), Key=row["object_key"])
+        return StreamingResponse(
+            obj["Body"],
+            media_type=row["mime_type"],
+            headers={"Content-Disposition": "inline", "Cache-Control": "no-store"}
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Falha ao carregar pré-escuta da publicação %s.", track_id)
+        raise HTTPException(status_code=502, detail="Não foi possível carregar a pré-escuta.")
+
+
 @router.patch("/api/admin/artist-tracks/{track_id}/moderation")
 def moderate_artist_track(track_id: int, status: str = Form(...), user=Depends(_current_artist)):
     if not bool(user.get("is_admin", 0)):
