@@ -333,15 +333,14 @@ def admin_artist_tracks(status: str = "pending", user=Depends(_current_artist)):
             LIMIT 500
         """, params).fetchall()
     tracks = [dict(row) for row in rows]
-    return {
-        "success": True,
-        "tracks": tracks,
-        "counts": {
-            "pending": sum(1 for row in tracks if row["status"] == "pending"),
-            "approved": sum(1 for row in tracks if row["status"] == "approved"),
-            "rejected": sum(1 for row in tracks if row["status"] == "rejected")
-        }
-    }
+    with get_connection() as conn:
+        totals = conn.execute(
+            "SELECT status, COUNT(*) AS total FROM artist_tracks GROUP BY status"
+        ).fetchall()
+    counts = {"pending": 0, "approved": 0, "rejected": 0}
+    for item in totals:
+        counts[item["status"]] = int(item["total"] or 0)
+    return {"success": True, "tracks": tracks, "counts": counts}
 
 
 @router.get("/api/admin/artist-tracks/{track_id}/preview")
