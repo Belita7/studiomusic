@@ -313,13 +313,30 @@ def moderate_artist_track(track_id: int, status: str = Form(...), user=Depends(_
         raise HTTPException(status_code=403, detail="Apenas o administrador pode moderar publicações.")
     if status not in {"approved", "rejected"}:
         raise HTTPException(status_code=422, detail="Estado de moderação inválido.")
+    now = datetime.utcnow().isoformat()
     with get_connection() as conn:
-        result = conn.execute(
+        track = conn.execute(
+            "SELECT user_id, title, status FROM artist_tracks WHERE id = ?",
+            (track_id,)
+        ).fetchone()
+        if not track:
+            raise HTTPException(status_code=404, detail="Publicação não encontrada.")
+        conn.execute(
             "UPDATE artist_tracks SET status = ?, updated_at = ? WHERE id = ?",
-            (status, datetime.utcnow().isoformat(), track_id)
+            (status, now, track_id)
         )
-    if result.rowcount != 1:
-        raise HTTPException(status_code=404, detail="Publicação não encontrada.")
+        if track["status"] != status:
+            title = "Música aprovada" if status == "approved" else "Música não aprovada"
+            message = (
+                f'A tua música "{track["title"]}" foi aprovada e já pode aparecer no Africa Music.'
+                if status == "approved" else
+                f'A tua música "{track["title"]}" não foi aprovada. Revê a publicação e contacta o suporte se precisares de ajuda.'
+            )
+            conn.execute(
+                """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (track["user_id"], user["id"], title, message, now)
+            )
     return {"success": True, "status": status}
 
 @router.get("/api/music-hub/artist-tracks")
@@ -433,10 +450,19 @@ def follow_public_artist(artist_id: int, user=Depends(_current_artist)):
         exists = conn.execute("SELECT user_id FROM artist_profiles WHERE user_id = ?", (artist_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="Artista não encontrado.")
-        conn.execute(
+        inserted = conn.execute(
             "INSERT INTO user_follows (follower_id, following_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
             (user["id"], artist_id)
         )
+        if inserted.rowcount == 1:
+            follower = get_user_by_id(int(user["id"]))
+            follower_name = (follower or {}).get("username") or (follower or {}).get("name") or "Um utilizador"
+            now = datetime.utcnow().isoformat()
+            conn.execute(
+                """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
+                   VALUES (?, NULL, ?, ?, ?)""",
+                (artist_id, "Novo seguidor", f"{follower_name} começou a seguir o teu perfil no Africa Music.", now)
+            )
         count = conn.execute("SELECT COUNT(*) AS total FROM user_follows WHERE following_id = ?", (artist_id,)).fetchone()
     return {"success": True, "following": True, "followers_count": int(count["total"] or 0)}
 
