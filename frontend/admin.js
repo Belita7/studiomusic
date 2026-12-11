@@ -1158,10 +1158,17 @@ async function loadAfricaTracks() {
     const list = $("africaTrackList");
     if (list) list.innerHTML = '<p class="muted">A carregar publicações...</p>';
     try {
-        const status = $("africaTrackStatus")?.value || "pending";
-        const data = await request(`/api/admin/artist-tracks?status=${encodeURIComponent(status)}`);
+        // Carrega sempre a fila completa para que os contadores não dependam
+        // do filtro visual nem de uma resposta parcial em cache.
+        const data = await request("/api/admin/artist-tracks?status=all", { cache: "no-store" });
         state.africaTracks = Array.isArray(data.tracks) ? data.tracks : [];
-        state.africaTrackCounts = data.counts || state.africaTrackCounts;
+        const counts = { pending: 0, approved: 0, rejected: 0 };
+        state.africaTracks.forEach(track => {
+            const status = String(track.status || "").trim().toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status] += 1;
+        });
+        // Usa os registos retornados como fonte para a contagem visível.
+        state.africaTrackCounts = counts;
         renderAfricaTracks();
     } catch (error) {
         if (list) list.innerHTML = `<p class="muted">${esc(error.message || "Não foi possível carregar as publicações.")}</p>`;
@@ -1179,9 +1186,13 @@ function renderAfricaTracks() {
     set("africaPendingCount", Number(counts.pending || 0));
 
     const query = ($("africaTrackSearch")?.value || "").trim().toLowerCase();
-    const tracks = state.africaTracks.filter(track =>
-        `${track.title || ""} ${track.artist_name || ""} ${track.genre || ""}`.toLowerCase().includes(query)
-    );
+    const selectedStatus = $("africaTrackStatus")?.value || "pending";
+    const tracks = state.africaTracks.filter(track => {
+        const status = String(track.status || "").trim().toLowerCase();
+        const matchesStatus = selectedStatus === "all" || status === selectedStatus;
+        const matchesQuery = `${track.title || ""} ${track.artist_name || ""} ${track.genre || ""}`.toLowerCase().includes(query);
+        return matchesStatus && matchesQuery;
+    });
     list.innerHTML = tracks.map(track => {
         const cover = track.cover_url || track.avatar_url || "";
         const statusText = track.status === "approved" ? "Aprovada" : track.status === "rejected" ? "Rejeitada" : "A aguardar aprovação";
