@@ -17,6 +17,8 @@ const state = {
     plans: [],
     me: null,
     supportTickets: [],
+    africaTracks: [],
+    africaTrackCounts: { pending: 0, approved: 0, rejected: 0 },
     selectedSupport: null,
     current: "overview",
     busy: false
@@ -337,8 +339,9 @@ function showView(view) {
         music: "Painel de músicas",
         payments: "Pagamentos",
         community: "Comunidade",
+        "africa-music": "Moderação Africa Music",
         statistics: "Estatísticas",
-        musicHub: "Music Hub",
+        musicHub: "Africa Music",
         referrals: "Programa de convites",
         notifications: "Notificações",
         support: "Suporte"
@@ -1150,6 +1153,109 @@ function renderPayments() {
    COMUNIDADE
    ========================================================= */
 
+async function loadAfricaTracks() {
+    const list = $("africaTrackList");
+    if (list) list.innerHTML = '<p class="muted">A carregar publicações...</p>';
+    try {
+        const status = $("africaTrackStatus")?.value || "pending";
+        const data = await request(`/api/admin/artist-tracks?status=${encodeURIComponent(status)}`);
+        state.africaTracks = Array.isArray(data.tracks) ? data.tracks : [];
+        state.africaTrackCounts = data.counts || state.africaTrackCounts;
+        renderAfricaTracks();
+    } catch (error) {
+        if (list) list.innerHTML = `<p class="muted">${esc(error.message || "Não foi possível carregar as publicações.")}</p>`;
+        toast(error.message, true);
+    }
+}
+
+function renderAfricaTracks() {
+    const list = $("africaTrackList");
+    if (!list) return;
+    const counts = state.africaTrackCounts || {};
+    set("africaPendingTotal", Number(counts.pending || 0));
+    set("africaApprovedTotal", Number(counts.approved || 0));
+    set("africaRejectedTotal", Number(counts.rejected || 0));
+    set("africaPendingCount", Number(counts.pending || 0));
+
+    const query = ($("africaTrackSearch")?.value || "").trim().toLowerCase();
+    const tracks = state.africaTracks.filter(track =>
+        `${track.title || ""} ${track.artist_name || ""} ${track.genre || ""}`.toLowerCase().includes(query)
+    );
+    list.innerHTML = tracks.map(track => {
+        const cover = track.cover_url || track.avatar_url || "";
+        const statusText = track.status === "approved" ? "Aprovada" : track.status === "rejected" ? "Rejeitada" : "A aguardar aprovação";
+        const statusType = track.status === "approved" ? "public" : track.status === "rejected" ? "private" : "pending";
+        const size = (Number(track.file_size || 0) / (1024 * 1024)).toFixed(1);
+        return `
+            <article class="community-card">
+                ${cover
+                    ? `<img class="community-cover" src="${esc(cover)}" alt="Capa do álbum" loading="lazy">`
+                    : `<div class="community-cover community-placeholder">${icon("album")}</div>`}
+                <div class="community-card-body">
+                    <h3>${esc(track.title || "Sem título")}</h3>
+                    <p><strong>Artista:</strong> ${esc(track.artist_name || "Artista independente")}</p>
+                    <p><strong>Género:</strong> ${esc(track.genre || "Outros")} · <strong>Álbum:</strong> ${esc(track.album_title || "—")}</p>
+                    <p><strong>Enviada:</strong> ${esc(fmtDate(track.created_at))} · <strong>Ficheiro:</strong> ${size} MB</p>
+                    <p>${badge(statusText, statusType)}</p>
+                    <div class="table-actions">
+                        <button type="button" class="icon-btn" data-africa-preview="${Number(track.id)}" title="Ouvir música" aria-label="Ouvir música">${icon("play_arrow")}</button>
+                        ${track.status !== "approved" ? `<button type="button" class="btn btn-primary" data-africa-moderate="approved" data-id="${Number(track.id)}">Aprovar</button>` : ""}
+                        ${track.status !== "rejected" ? `<button type="button" class="btn btn-secondary" data-africa-moderate="rejected" data-id="${Number(track.id)}">Rejeitar</button>` : ""}
+                    </div>
+                </div>
+            </article>
+        `;
+    }).join("");
+    $("africaTrackEmpty")?.classList.toggle("hidden", tracks.length > 0);
+}
+
+async function previewAfricaTrack(trackId, button) {
+    try {
+        button.disabled = true;
+        const response = await fetch(`${ADMIN_API}/api/admin/artist-tracks/${trackId}/preview`, {
+            headers: { Authorization: `Bearer ${token() || ""}` }
+        });
+        if (!response.ok) {
+            let message = `Não foi possível abrir a pré-escuta (HTTP ${response.status}).`;
+            try { const data = await response.json(); if (data.detail) message = data.detail; } catch {}
+            throw new Error(message);
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const player = new Audio(url);
+        player.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
+        player.addEventListener("error", () => URL.revokeObjectURL(url), { once: true });
+        await player.play();
+    } catch (error) {
+        toast(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function moderateAfricaTrack(trackId, status, button) {
+    const track = state.africaTracks.find(item => Number(item.id) === Number(trackId));
+    const title = track?.title || "esta música";
+    const action = status === "approved" ? "aprovar" : "rejeitar";
+    if (!window.confirm(`Confirma que pretendes ${action} «${title}»?`)) return;
+    try {
+        button.disabled = true;
+        const body = new FormData();
+        body.append("status", status);
+        await request(`/api/admin/artist-tracks/${trackId}/moderation`, {
+            method: "PATCH",
+            body,
+            headers: {}
+        });
+        toast(status === "approved" ? "Música aprovada e disponível no Africa Music." : "Música rejeitada.");
+        await loadAfricaTracks();
+    } catch (error) {
+        toast(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+}
+
 function renderCommunity() {
     const search = ($("communitySearch")?.value || "")
         .trim()
@@ -1938,6 +2044,16 @@ async function init() {
 
     // Navegação principal e acções.
     document.addEventListener("click", event => {
+        const preview = event.target.closest("[data-africa-preview]");
+        if (preview) {
+            previewAfricaTrack(Number(preview.dataset.africaPreview), preview);
+            return;
+        }
+        const moderation = event.target.closest("[data-africa-moderate]");
+        if (moderation) {
+            moderateAfricaTrack(Number(moderation.dataset.id), moderation.dataset.africaModerate, moderation);
+            return;
+        }
         const nav = event.target.closest("[data-view], [data-go]");
 
         if (nav) {
@@ -2020,6 +2136,13 @@ async function init() {
 
     $("refreshBtn")?.addEventListener("click", () => {
         loadAll();
+    });
+    $("africaTracksRefresh")?.addEventListener("click", loadAfricaTracks);
+    $("africaTrackStatus")?.addEventListener("change", loadAfricaTracks);
+    $("africaTrackSearch")?.addEventListener("input", renderAfricaTracks);
+    document.addEventListener("click", event => {
+        const nav = event.target.closest("[data-view]");
+        if (nav?.dataset.view === "africa-music") loadAfricaTracks();
     });
     $("musicHubAnalyticsRefresh")?.addEventListener("click", () => loadMusicHubAnalytics());
     document.addEventListener("click", event => {
