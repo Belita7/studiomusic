@@ -137,7 +137,8 @@ async function request(path, options = {}) {
     const headers = {
         Authorization: `Bearer ${token() || ""}`,
         ...(options.body !== undefined &&
-           options.body !== null
+           options.body !== null &&
+           !(options.body instanceof FormData)
             ? { "Content-Type": "application/json" }
             : {}),
         ...options.headers
