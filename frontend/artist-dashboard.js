@@ -63,5 +63,31 @@ el("promoForm")?.addEventListener("submit",async e=>{
  }catch(err){status("promoStatus",err.message,"portal-error");}
 });
 
+async function loadArtistNotifications(){
+ const host=el("artistNotificationList");
+ try{
+  const data=await api("/api/notifications");
+  const items=data.notifications||[];
+  const unread=Number(data.unread_count||0);
+  const heading=el("artistNotifications").querySelector("h2");
+  heading.textContent=unread?"Notificações ("+unread+" por ler)":"Notificações";
+  host.innerHTML=items.length?items.map(n=>'<article class="portal-track"><div><strong>'+esc(n.title)+'</strong><p class="portal-help">'+esc(n.message)+'</p><small>'+esc(new Date(n.created_at).toLocaleString("pt-PT"))+(n.read_at?" · Lida":" · Por ler")+'</small></div>'+(n.read_at?'':'<button type="button" class="portal-button" data-notification-read="'+Number(n.id)+'">Marcar como lida</button>')+'</article>').join(""):'<p class="portal-help">Ainda não tens notificações. Avisaremos quando uma música for aprovada ou quando alguém seguir o teu perfil.</p>';
+ }catch(error){host.textContent=error.message;}
+}
+el("artistNotificationList")?.addEventListener("click",async event=>{
+ const button=event.target.closest("[data-notification-read]");
+ if(!button)return;
+ button.disabled=true;
+ try{await api("/api/notifications/"+Number(button.dataset.notificationRead)+"/read",{method:"PATCH"});await loadArtistNotifications();}
+ catch(error){button.disabled=false;alert(error.message);}
+});
+el("markNotificationsRead")?.addEventListener("click",async()=>{
+ const button=el("markNotificationsRead");button.disabled=true;
+ try{await api("/api/notifications/read-all",{method:"PATCH"});await loadArtistNotifications();}
+ catch(error){alert(error.message);}
+ finally{button.disabled=false;}
+});
+
 load();
+loadArtistNotifications();
 initPromotions();
