@@ -4439,9 +4439,11 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
         external = connection.execute("""
             SELECT t.id, t.title, t.genre, t.album_title, a.cover_url AS album_cover_url,
                    t.download_policy, t.download_price, t.created_at,
-                   p.artist_name, p.avatar_url, p.cover_url
+                   COALESCE(p.artist_name, u.name, u.email, 'Artista independente') AS artist_name,
+                   p.avatar_url, p.cover_url
             FROM artist_tracks t
-            INNER JOIN artist_profiles p ON p.user_id = t.user_id
+            LEFT JOIN artist_profiles p ON p.user_id = t.user_id
+            LEFT JOIN users u ON u.id = t.user_id
             LEFT JOIN artist_albums a ON a.user_id = t.user_id AND a.album_title = t.album_title
             WHERE t.status = 'approved'
             ORDER BY t.created_at DESC, t.id DESC
