@@ -263,10 +263,15 @@ async function getAuthenticatedUser(token) {
 // ============================================================
 
 function isAdministrator(user) {
-
+    const role = String(user?.role || user?.account_type || user?.user_type || "").toLowerCase();
     return (
-        user.is_admin === true ||
-        user.is_admin === 1
+        user?.is_admin === true ||
+        user?.is_admin === 1 ||
+        user?.is_admin === "1" ||
+        user?.is_admin === "true" ||
+        role === "admin" ||
+        role === "administrator" ||
+        role === "administrador"
     );
 }
 
@@ -408,9 +413,11 @@ async function loginUser(event) {
         // DEFINIR DESTINO
         // ====================================================
 
-        const destination = safeNext || (isAdministrator(user)
+        // A função administrativa tem sempre prioridade sobre o destino
+        // opcional de publicação enviado pelo Africa Music.
+        const destination = isAdministrator(user)
             ? ADMIN_PAGE
-            : USER_PAGE);
+            : (safeNext || USER_PAGE);
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -444,7 +451,11 @@ async function loginUser(event) {
 
         setTimeout(() => {
 
-            window.location.replace(destination);
+            if (isAdministrator(user) && window.top !== window.self) {
+                window.top.location.replace(destination);
+            } else {
+                window.location.replace(destination);
+            }
 
         }, 700);
 
