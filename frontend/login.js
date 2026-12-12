@@ -415,9 +415,7 @@ async function loginUser(event) {
 
         // A função administrativa tem sempre prioridade sobre o destino
         // opcional de publicação enviado pelo Africa Music.
-        const destination = isAdministrator(user)
-            ? ADMIN_PAGE
-            : (safeNext || USER_PAGE);
+        const destination = safeNext || (isAdministrator(user) ? ADMIN_PAGE : USER_PAGE);
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -451,7 +449,7 @@ async function loginUser(event) {
 
         setTimeout(() => {
 
-            if (isAdministrator(user) && window.top !== window.self) {
+            if (isAdministrator(user) && !safeNext && window.top !== window.self) {
                 window.top.location.replace(destination);
             } else {
                 window.location.replace(destination);
