@@ -63,18 +63,12 @@ def _bucket():
     return value
 
 def _current_artist(authorization: Optional[str] = Header(default=None, alias="Authorization")):
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Inicia sessão para aceder à área de artista.")
-    token = authorization[7:].strip()
-    try:
-        payload = jwt.decode(token, os.getenv("JWT_SECRET_KEY", ""), algorithms=["HS256"])
-        user_id = int(payload.get("user_id") or payload.get("sub"))
-    except Exception:
-        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
-    user = get_user_by_id(user_id)
-    if not user or not user.get("is_active", 1):
-        raise HTTPException(status_code=401, detail="Conta não encontrada ou inativa.")
-    return user
+    """Reutiliza a autenticação central do StudioMusic.AI para validar a sessão."""
+    # Importação local: main.py regista este router depois de definir get_current_user.
+    # Assim evitamos duplicar a leitura/validação do JWT e mantemos a mesma chave,
+    # algoritmo, tratamento de expiração e verificação de conta activa.
+    from main import get_current_user
+    return get_current_user(authorization)
 
 def init_artist_portal_schema():
     with get_connection() as conn:
