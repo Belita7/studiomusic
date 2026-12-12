@@ -163,7 +163,7 @@ async def upload_artist_profile_image(
     user=Depends(_current_artist)
 ):
     """Recebe foto/capa do perfil e guarda a imagem no Cloudinary."""
-    if kind not in {"avatar", "cover"}:
+    if kind not in {"avatar", "cover", "album-cover"}:
         raise HTTPException(status_code=422, detail="Tipo de imagem inválido.")
     filename = Path(image.filename or "").name
     extension = Path(filename).suffix.lower()
@@ -190,7 +190,7 @@ async def upload_artist_profile_image(
     if not all((cloud_name, api_key, api_secret)):
         raise HTTPException(status_code=503, detail="O serviço Cloudinary não está configurado no servidor.")
     timestamp = int(time.time())
-    folder = f"studiomusic/africa-music/artists/{kind}"
+    folder = "studiomusic/africa-music/covers" if kind == "album-cover" else f"studiomusic/africa-music/artists/{kind}"
     signature = hashlib.sha1(f"folder={folder}&timestamp={timestamp}{api_secret}".encode("utf-8")).hexdigest()
     try:
         response = requests.post(
@@ -237,6 +237,7 @@ async def upload_artist_track(
     download_price: Optional[float] = Form(default=None, gt=0),
     audio: UploadFile = File(...),
     cover_image: Optional[UploadFile] = File(default=None),
+    cover_url: Optional[str] = Form(default=None, max_length=1000),
     user=Depends(_current_artist)
 ):
     title = title.strip()
@@ -259,7 +260,9 @@ async def upload_artist_track(
         raise HTTPException(status_code=400, detail="O ficheiro está vazio.")
     if len(data) > MAX_TRACK_BYTES:
         raise HTTPException(status_code=413, detail="O limite é 20 MB por música no plano gratuito.")
-    cover_url = None
+    cover_url = (cover_url or "").strip() or None
+    if cover_url and not cover_url.startswith("https://res.cloudinary.com/"):
+        raise HTTPException(status_code=422, detail="O endereço da capa não é válido.")
     if cover_image and cover_image.filename:
         image_type = (cover_image.content_type or "").split(";", 1)[0].lower()
         image_ext = Path(cover_image.filename).suffix.lower()
