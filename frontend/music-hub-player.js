@@ -75,6 +75,39 @@
  $("hgpQueueToggle").addEventListener("click",()=>$("hgpQueue").classList.toggle("open"));
  $("hgpQueue").addEventListener("click",e=>{const b=e.target.closest("[data-queue-index]");if(b)playAt(Number(b.dataset.queueIndex));});
  audio.volume=.8;
+
+ // O botão Publicar respeita a sessão já iniciada e o tipo de conta.
+ const publishLink=document.querySelector(".hub-shell-header .publish");
+ publishLink?.addEventListener("click",async event=>{
+  event.preventDefault();
+  const token=localStorage.getItem("access_token")||localStorage.getItem("token");
+  if(!token){
+   frame.src="login.html?next=artist-dashboard.html";
+   return;
+  }
+  publishLink.setAttribute("aria-busy","true");
+  try{
+   const response=await fetch(API+"/auth/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
+   if(response.status===401||response.status===403){
+    frame.src="login.html?next=artist-dashboard.html";
+    return;
+   }
+   if(!response.ok)throw new Error("Não foi possível confirmar a sessão. Tenta novamente.");
+   const payload=await response.json();
+   const user=payload.user||payload;
+   const role=String(user.role||user.account_type||user.user_type||"").toLowerCase();
+   const admin=user.is_admin===true||user.is_admin===1||user.is_admin==="1"||user.is_admin==="true"||["admin","administrator","administrador"].includes(role);
+   if(admin){
+    window.location.href="admin.html";
+   }else{
+    frame.src="artist-dashboard.html";
+   }
+  }catch(error){
+   alert(error.message||"Não foi possível verificar a tua sessão.");
+  }finally{
+   publishLink.removeAttribute("aria-busy");
+  }
+ });
  ["timeupdate","loadedmetadata","durationchange","play","pause","volumechange"].forEach(name=>audio.addEventListener(name,()=>{render();if(name==="play"||name==="pause")setMediaSession();}));
  audio.addEventListener("ended",()=>{if(repeat==="one"){audio.currentTime=0;audio.play().catch(()=>{});}else step(1);});
  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&current)setMediaSession();});
