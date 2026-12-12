@@ -18,8 +18,9 @@
 <section class="portal-card"><h2>Perfil artístico</h2><form id="profileForm" class="portal-form">
 <label>Nome artístico<input id="artistName" required maxlength="100" placeholder="Nome do artista"></label>
 <label>Biografia<textarea id="artistBio" rows="3" maxlength="1500" placeholder="Conta um pouco sobre o artista"></textarea></label>
-<label>URL da fotografia do artista<input id="artistAvatar" type="url" placeholder="https://..."></label>
-<label>URL da capa do artista<input id="artistCover" type="url" placeholder="https://..."></label>
+<label>Fotografia do artista (JPG, PNG ou WebP · máximo 4 MB)<input id="artistAvatarFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label><img id="artistAvatarPreview" alt="Pré--visualização da fotografia do artista" style="display:none;width:112px;height:112px;object-fit:cover;border-radius:50%;border:2px solid #ff8a24">
+<label>Capa do artista (JPG, PNG ou WebP · máximo 4 MB)<input id="artistCoverFile" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"></label><img id="artistCoverPreview" alt="Pré-visualização da capa do artista" style="display:none;width:100%;max-height:180px;object-fit:cover;border-radius:10px;border:1px solid #444">
+<input id="artistAvatar" type="hidden"><input id="artistCover" type="hidden"><p class="portal-help">Escolhe as imagens directamente do telemóvel. O StudioMusic envia-as para o Cloudinary e guarda apenas os endereços das imagens no perfil.</p>
 <button type="submit">Guardar perfil</button></form><p id="profileStatus" class="portal-status"></p></section>
 <section class="portal-card"><h2>Publicar música</h2><p id="planInfo" class="portal-help">Plano gratuito: até 3 músicas, máximo 20 MB cada. As publicações ficam pendentes de aprovação.</p>
 <form id="trackForm" class="portal-form" enctype="multipart/form-data">
