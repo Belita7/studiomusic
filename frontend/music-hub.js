@@ -65,6 +65,10 @@ function stopActiveAudio(reset=true) {
 }
 function playTrack(track, button) {
   const src=audioUrl(track);if(!src)return;
+  if(window.parent&&window.parent!==window){
+    window.parent.postMessage({type:"africa-music:play",track,tracks:filteredTracks()},"*");
+    return;
+  }
   if(currentTrack&&trackId(currentTrack)===trackId(track)&&activeAudio){
     if(activeAudio.paused)activeAudio.play().catch(()=>window.alert("Não foi possível reproduzir esta música."));
     else activeAudio.pause();
@@ -72,11 +76,9 @@ function playTrack(track, button) {
   }
   if(activeAudio)activeAudio.pause();
   currentTrack=track;activeButton=button||null;activeAudio=hubEl("hubAudio");
+  if(!activeAudio)return;
   activeAudio.src=src;activeAudio.load();updatePlayerDisplay();
-  activeAudio.play().then(()=>{
-    if(window.StudioMusicAnalytics&&track.source!=="artist")window.StudioMusicAnalytics.track("play_start","hub","/music-hub.html",trackId(track));
-    updatePlayerDisplay();
-  }).catch(()=>{updatePlayerDisplay();window.alert("Não foi possível reproduzir esta música. Tenta novamente.");});
+  activeAudio.play().then(()=>updatePlayerDisplay()).catch(()=>{updatePlayerDisplay();window.alert("Não foi possível reproduzir esta música. Tenta novamente.");});
 }
 function playAdjacentTrack(direction) {
   if(!currentTrack)return;
