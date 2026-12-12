@@ -156,6 +156,59 @@ def artist_dashboard(user=Depends(_current_artist)):
                    "tracks_used": len(tracks)}
     }
 
+@router.post("/api/artist/profile-image")
+async def upload_artist_profile_image(
+    image: UploadFile = File(...),
+    kind: str = Form(...),
+    user=Depends(_current_artist)
+):
+    """Recebe foto/capa do perfil e guarda a imagem no Cloudinary."""
+    if kind not in {"avatar", "cover"}:
+        raise HTTPException(status_code=422, detail="Tipo de imagem inválido.")
+    filename = Path(image.filename or "").name
+    extension = Path(filename).suffix.lower()
+    image_type = (image.content_type or "").split(";", 1)[0].lower()
+    allowed = {
+        ".jpg": ("image/jpeg", bytes.fromhex("FFD8FF")),
+        ".jpeg": ("image/jpeg", bytes.fromhex("FFD8FF")),
+        ".png": ("image/png", bytes.fromhex("89504E470D0A1A0A")),
+        ".webp": ("image/webp", None),
+    }
+    if extension not in allowed or image_type != allowed[extension][0]:
+        raise HTTPException(status_code=415, detail="A imagem deve ser JPG, PNG ou WebP.")
+    data = await image.read(4 * 1024 * 1024 + 1)
+    if not data or len(data) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="A imagem deve ter no máximo 4 MB.")
+    signature = allowed[extension][1]
+    if signature and not data.startswith(signature):
+        raise HTTPException(status_code=400, detail="O conteúdo da imagem não corresponde ao formato indicado.")
+    if extension == ".webp" and not (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+        raise HTTPException(status_code=400, detail="O conteúdo da imagem WebP é inválido.")
+    cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+    api_key = os.getenv("CLOUDINARY_API_KEY", "").strip()
+    api_secret = os.getenv("CLOUDINARY_API_SECRET", "").strip()
+    if not all((cloud_name, api_key, api_secret)):
+        raise HTTPException(status_code=503, detail="O serviço Cloudinary não está configurado no servidor.")
+    timestamp = int(time.time())
+    folder = f"studiomusic/africa-music/artists/{kind}"
+    signature = hashlib.sha1(f"folder={folder}&timestamp={timestamp}{api_secret}".encode("utf-8")).hexdigest()
+    try:
+        response = requests.post(
+            f"https://api.cloudinary.com/v1_1/{cloud_name}/image/upload",
+            data={"api_key": api_key, "timestamp": timestamp, "folder": folder, "signature": signature},
+            files={"file": (filename, data, image_type)},
+            timeout=45
+        )
+        result = response.json()
+    except Exception:
+        logger.exception("Falha no upload da imagem de perfil para Cloudinary.")
+        raise HTTPException(status_code=502, detail="Não foi possível enviar a imagem para Cloudinary.")
+    if response.status_code not in (200, 201) or not str(result.get("secure_url", "")).startswith("https://"):
+        logger.error("Cloudinary rejeitou imagem de perfil: HTTP %s", response.status_code)
+        raise HTTPException(status_code=502, detail="O serviço de imagens não aceitou a imagem.")
+    return {"success": True, "kind": kind, "secure_url": result["secure_url"]}
+
+
 @router.put("/api/artist/profile")
 def update_artist_profile(data: ArtistProfileUpdate, user=Depends(_current_artist)):
     now = datetime.utcnow().isoformat()
