@@ -21,21 +21,33 @@
 
     const link = document.createElement("a");
     link.id = "studioAdminShortcut";
-    link.href = "admin.html";
+    link.href = new URL("admin.html", window.location.href).href;
     link.textContent = "Painel Admin";
     link.setAttribute("aria-label", "Voltar ao painel de administração");
     link.title = "Voltar ao painel de administração";
     link.style.cssText = [
-      "position:fixed", "top:12px", "right:14px", "z-index:2147483000",
-      "display:flex", "align-items:center", "gap:7px", "padding:10px 14px",
-      "border-radius:9px", "background:#ff8a24", "color:#171717",
-      "font:700 13px Inter,Arial,sans-serif", "text-decoration:none",
-      "box-shadow:0 3px 14px #0007", "border:1px solid #ffb36d"
+      "position:static", "display:inline-flex", "align-items:center",
+      "justify-content:center", "flex:0 0 auto", "box-sizing:border-box",
+      "margin:4px 6px", "padding:7px 10px", "border-radius:8px",
+      "background:#ff8a24", "color:#171717", "font:700 12px Inter,Arial,sans-serif",
+      "text-decoration:none", "white-space:nowrap",
+      "border:1px solid #ffb36d", "box-shadow:none"
     ].join(";");
     link.addEventListener("click", event => {
       event.preventDefault();
-      window.top.location.href = new URL("admin.html", window.location.href).href;
+      window.top.location.href = link.href;
     });
-    document.body.appendChild(link);
+
+    const target = document.querySelector("header nav") ||
+      document.querySelector(".sidebar-nav") ||
+      document.querySelector(".sidebar-header");
+    if (target) {
+      target.appendChild(link);
+    } else {
+      const fallback = document.createElement("div");
+      fallback.style.cssText = "display:flex;justify-content:flex-end;padding:6px 10px;";
+      fallback.appendChild(link);
+      document.body.insertBefore(fallback, document.body.firstChild);
+    }
   }).catch(error => console.warn("Atalho admin indisponível:", error));
 })();
