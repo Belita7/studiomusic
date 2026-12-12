@@ -34,7 +34,16 @@ el("profileForm").addEventListener("submit",async e=>{
   status("profileStatus","Perfil guardado com sucesso. As imagens foram alojadas no Cloudinary.","portal-success");
  }catch(err){status("profileStatus",err.message,"portal-error");}finally{button.disabled=false;}
 });
-el("trackForm").addEventListener("submit",async e=>{e.preventDefault();const file=el("trackForm").elements.audio.files[0];if(!file)return;if(file.size>20*1024*1024){status("trackStatus","O ficheiro ultrapassa 20 MB.","portal-error");return;}const cover=el("trackForm").elements.cover_image.files[0];if(cover&&cover.size>4*1024*1024){status("trackStatus","A capa ultrapassa 4 MB.","portal-error");return;}const data=new FormData(el("trackForm"));try{status("trackStatus","A enviar áudio e a guardar a capa única do álbum...");const result=await api("/api/artist/tracks",{method:"POST",body:data});status("trackStatus",result.message,"portal-success");el("trackForm").reset();await load();}catch(err){status("trackStatus",err.message,"portal-error");}});
+el("trackForm").addEventListener("submit",async e=>{e.preventDefault();const file=el("trackForm").elements.audio.files[0];if(!file)return;if(file.size>20*1024*1024){status("trackStatus","O ficheiro ultrapassa 20 MB.","portal-error");return;}const cover=el("trackForm").elements.cover_image.files[0];if(cover&&cover.size>4*1024*1024){status("trackStatus","A capa ultrapassa 4 MB.","portal-error");return;}const data=new FormData(el("trackForm"));try{
+ if(cover){
+  status("trackStatus","A enviar a capa do álbum...");
+  const coverUrl=await uploadArtistImage("album-cover",cover);
+  data.delete("cover_image");data.append("cover_url",coverUrl);
+ }
+ status("trackStatus","A enviar a música...");
+ const result=await api("/api/artist/tracks",{method:"POST",body:data});
+ status("trackStatus",result.message,"portal-success");el("trackForm").reset();await load();
+ }catch(err){status("trackStatus",err.message==="Failed to fetch"?"Não foi possível contactar o servidor. Verifica a ligação e tenta novamente.":err.message,"portal-error");}});
 
 const promoState={artist:null,tracks:[],albums:[],prices:[],methods:[]};
 function promoPrice(){
