@@ -89,7 +89,7 @@
   const token=localStorage.getItem("access_token")||localStorage.getItem("token")||sessionStorage.getItem("access_token")||sessionStorage.getItem("token");
   if(!token){
    authLink.textContent="Entrar";
-   authLink.href="login.html";
+   authLink.href="login.html?next=artist-dashboard.html";
    authLink.onclick=null;
    return;
   }
@@ -105,14 +105,14 @@
     event.preventDefault();
     clearAuthSession();
     authLink.textContent="Entrar";
-    authLink.href="login.html";
+    authLink.href="login.html?next=artist-dashboard.html";
     authLink.onclick=null;
     frame.src="music-hub-content.html";
    };
   }catch(_){
    clearAuthSession();
    authLink.textContent="Entrar";
-   authLink.href="login.html";
+   authLink.href="login.html?next=artist-dashboard.html";
    authLink.onclick=null;
   }
  }
