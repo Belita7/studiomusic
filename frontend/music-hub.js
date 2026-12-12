@@ -105,8 +105,9 @@ function renderArtists() {
   }
   host.innerHTML = groups.map(([artist, songs]) => {
     const artistSponsored = hubPromotions.some(p => p.kind === 'artist' && normalize(p.target_label) === normalize(artist));
-    const first = songs.find(t => t.cover_url || t.album_cover_url || t.cover) || songs[0];
-    const cover = first.cover_url || first.album_cover_url || first.cover || "studiomusic-icon.svg";
+    const first = songs[0];
+    const cover = first.album_cover_url || first.cover_url || first.cover || "studiomusic-icon.svg";
+    const avatar = songs.find(t => t.avatar_url)?.avatar_url || "";
     const albums = new Map();
     songs.forEach(song => {
       const albumName = song.album_title || song.album || "Lançamentos";
@@ -114,8 +115,8 @@ function renderArtists() {
       albums.get(albumName).push(song);
     });
     const albumMarkup = [...albums.entries()].map(([albumName, albumSongs]) => {
-      const albumTrack = albumSongs.find(t => t.cover_url || t.album_cover_url || t.cover) || albumSongs[0];
-      const albumCover = albumTrack.cover_url || albumTrack.album_cover_url || albumTrack.cover || cover;
+      const albumTrack = albumSongs.find(t => t.album_cover_url || t.cover_url || t.cover) || albumSongs[0];
+      const albumCover = albumTrack.album_cover_url || albumTrack.cover_url || albumTrack.cover || cover;
       return '<section class="artist-album">' +
         '<div class="album-heading"><img src="' + hubEsc(albumCover) + '" alt="Capa do álbum ' + hubEsc(albumName) + '" loading="lazy"><div><h4>' + hubEsc(albumName) + '</h4><span>' + albumSongs.length + ' música(s)</span></div></div>' +
         '<ul class="artist-track-list">' + albumSongs.map(track => {
@@ -128,7 +129,7 @@ function renderArtists() {
         }).join("") + '</ul></section>';
     }).join("");
     const artistId = songs.find(t => t.artist_id)?.artist_id;
-    return '<article class="artist-column"><header class="artist-heading"><h3>' + (artistId ? '<a class="artist-profile-link" href="artist-profile.html?id=' + Number(artistId) + '">' + hubEsc(artist) + '</a>' : hubEsc(artist)) + (artistSponsored ? ' <small class="sponsored-tag">PATROCINADO</small>' : '') + '</h3><span>' + songs.length + ' faixa(s)</span></header><img class="artist-main-cover" src="' + hubEsc(cover) + '" alt="Capa de ' + hubEsc(artist) + '" loading="lazy">' + albumMarkup + '</article>';
+    return '<article class="artist-column"><header class="artist-heading">' + (avatar ? '<img class="artist-avatar" src="' + hubEsc(avatar) + '" alt="Foto de ' + hubEsc(artist) + '" loading="lazy">' : '') + '<h3>' + (artistId ? '<a class="artist-profile-link" href="artist-profile.html?id=' + Number(artistId) + '">' + hubEsc(artist) + '</a>' : hubEsc(artist)) + (artistSponsored ? ' <small class="sponsored-tag">PATROCINADO</small>' : '') + '</h3><span>' + songs.length + ' faixa(s)</span></header><img class="artist-main-cover" src="' + hubEsc(cover) + '" alt="Capa do álbum de ' + hubEsc(artist) + '" loading="lazy">' + albumMarkup + '</article>';
   }).join("");
 }
 
@@ -136,26 +137,12 @@ async function loadHubCatalog() {
   const host = hubEl("hubArtists");
   host.innerHTML = '<p class="hub-loading">A carregar catálogo musical...</p>';
   try {
-    const [catalogResponse, artistResponse] = await Promise.all([
-      fetch(HUB_API + "/api/music-hub/catalog?limit=300", {cache:"no-store"}),
-      fetch(HUB_API + "/api/music-hub/artist-tracks?limit=300", {cache:"no-store"})
-    ]);
-    if (!catalogResponse.ok) throw new Error("Não foi possível carregar o catálogo.");
-    const data = await catalogResponse.json();
-    const artistData = artistResponse.ok ? await artistResponse.json() : {tracks:[]};
-    const studioTracks = Array.isArray(data.tracks) ? data.tracks : [];
-    const publicArtistTracks = (artistData.tracks || []).map(track => ({
-      ...track,
-      id: -Number(track.id),
-      artist_id: Number(track.user_id),
-      owner_name: track.artist_name,
-      cover_url: track.album_cover_url || track.artist_cover_url || "",
-      audio_url: "/api/music-hub/artist-audio/" + Number(track.id),
-      download_url: "/api/music-hub/artist-download/" + Number(track.id),
-      download_allowed: track.download_policy === "free",
-      source: "artist"
-    }));
-    hubTracks = studioTracks.concat(publicArtistTracks);
+    // O endpoint catalog já inclui músicas StudioMusic e publicações externas aprovadas.
+    // Não consultar artist-tracks em separado: isso duplicava todas as músicas externas.
+    const response = await fetch(HUB_API + "/api/music-hub/catalog?limit=300", {cache:"no-store"});
+    if (!response.ok) throw new Error("Não foi possível carregar o catálogo.");
+    const data = await response.json();
+    hubTracks = Array.isArray(data.tracks) ? data.tracks : [];
     renderArtists();
   } catch (error) {
     host.innerHTML = '<p class="hub-empty">' + hubEsc(error.message) + '</p>';
