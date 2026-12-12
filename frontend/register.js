@@ -4,7 +4,19 @@
 // Tela de registro
 // ============================================================
 
+
 "use strict";
+
+// Preservar o percurso de entrada (StudioMusic ou Africa Music).
+const registrationParams = new URLSearchParams(window.location.search);
+const registrationNext = ["artist-dashboard.html", "studio-generator"].includes(registrationParams.get("next"))
+    ? registrationParams.get("next")
+    : null;
+const registrationLoginLink = document.querySelector(".login-link a");
+if (registrationLoginLink && registrationNext) {
+    registrationLoginLink.href = "login.html?next=" + encodeURIComponent(registrationNext);
+}
+
 
 
 // ============================================================
@@ -646,8 +658,9 @@ if (registerForm) {
                 setTimeout(
                     function () {
 
-                        window.location.href =
-                            "login.html";
+                        window.location.href = registrationNext
+                            ? "login.html?next=" + encodeURIComponent(registrationNext)
+                            : "login.html";
 
                     },
                     1200
