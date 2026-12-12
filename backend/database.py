@@ -903,6 +903,14 @@ def create_user(
         return user_id
 
 
+def ensure_signup_song_credit(user_id: int):
+    """Grant the one-time launch song to an existing account if it has not received it."""
+    with get_connection() as connection:
+        granted = _grant_signup_song_credit(connection, int(user_id))
+        connection.commit()
+        return bool(granted)
+
+
 def _grant_signup_song_credit(connection, user_id: int):
     """Grant exactly one promotional generation, atomically with registration."""
     now = datetime.utcnow().isoformat()
