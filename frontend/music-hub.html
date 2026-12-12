@@ -1,78 +1,43 @@
 <!DOCTYPE html>
 <html lang="pt">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#101014">
-<meta name="description" content="Africa Music — descobre, ouve e acompanha artistas e músicas de África.">
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101014"><meta name="description" content="Africa Music — descobre, ouve e acompanha artistas e músicas de África.">
 <title>Africa Music</title>
-<link rel="icon" href="studiomusic-icon.svg">
-<link rel="stylesheet" href="music-hub.css">
+<link rel="icon" href="studiomusic-icon.svg"><link rel="stylesheet" href="music-hub.css">
 <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+<style>
+html,body{margin:0;min-height:100%;background:#101014;color:#f7f7fa;font-family:Inter,Arial,sans-serif}
+.hub-shell-header{height:66px;padding:8px clamp(14px,4vw,55px);display:flex;align-items:center;justify-content:space-between;gap:12px;background:#131319;border-bottom:1px solid #30303a}
+.hub-shell-brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-size:22px;font-weight:850}.hub-shell-brand img{width:38px;height:38px}.hub-shell-brand strong{color:#ff8a24}
+.hub-shell-header nav{display:flex;align-items:center;gap:16px}.hub-shell-header nav a{color:#ddd;text-decoration:none;font-size:13px}.hub-shell-header nav .publish{background:#ff8a24;color:#171717;padding:10px 13px;border-radius:8px;font-weight:750}
+#hubContent{display:block;width:100%;height:calc(100dvh - 66px);min-height:500px;border:0;background:#101014}
+.hub-global-player{position:fixed;z-index:100;left:0;right:0;bottom:0;padding:9px clamp(10px,3vw,35px);background:rgba(20,20,27,.98);border-top:1px solid #48404a;box-shadow:0 -8px 28px #0008;backdrop-filter:blur(14px)}
+.hgp-main{display:grid;grid-template-columns:minmax(120px,1fr) auto minmax(110px,1fr);gap:12px;align-items:center}
+.hgp-track{min-width:0;display:flex;align-items:center;gap:10px}.hgp-cover{width:44px;height:44px;object-fit:cover;border-radius:6px;background:#30303a}.hgp-meta{min-width:0;display:flex;flex-direction:column;gap:3px}.hgp-meta strong,.hgp-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hgp-meta strong{font-size:12px}.hgp-meta span{font-size:11px;color:#aaa}
+.hgp-controls{display:flex;align-items:center;justify-content:center;gap:5px}.hgp-controls button,.hgp-tools button{border:0;background:transparent;color:#eee;min-width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer}.hgp-controls button.active,.hgp-tools button.active{color:#ff8a24}.hgp-controls .main-play{width:40px;height:40px;background:#ff8a24;color:#171717}
+.hgp-tools{display:flex;justify-content:flex-end;gap:3px}.hgp-tools button{width:32px}
+.hgp-bottom{display:grid;grid-template-columns:auto minmax(80px,1fr) auto auto;gap:9px;align-items:center;margin-top:4px}.hgp-bottom span{font-size:10px;color:#aaa;font-variant-numeric:tabular-nums}.hgp-bottom input[type=range]{width:100%;accent-color:#ff8a24}.hgp-volume{max-width:90px}
+.hgp-queue{display:none;max-height:180px;overflow:auto;margin-top:8px;border-top:1px solid #333;padding-top:6px}.hgp-queue.open{display:block}.hgp-queue button{display:block;width:100%;padding:7px;text-align:left;color:#ddd;background:transparent;border:0;border-radius:5px}.hgp-queue button.current{color:#ff8a24;background:#29242a}
+body{padding-bottom:116px}
+@media(max-width:650px){.hub-shell-header{height:58px}.hub-shell-brand{font-size:19px}.hub-shell-brand img{width:32px;height:32px}.hub-shell-header nav{gap:8px}.hub-shell-header nav a{font-size:11px}.hub-shell-header nav .publish{padding:8px}.hgp-main{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}.hgp-track{grid-column:1}.hgp-controls{grid-column:2;grid-row:1}.hgp-tools{grid-column:1/-1;grid-row:2;justify-content:center}.hgp-tools button{height:27px}.hgp-bottom{grid-template-columns:auto minmax(50px,1fr) auto;margin-top:1px}.hgp-volume{display:none}.hgp-bottom #hgpQueueTime{display:none}#hubContent{height:calc(100dvh - 58px)}}
+</style>
 </head>
-<body data-analytics-source="hub">
-<header class="hub-header">
-  <a class="hub-brand" href="music-hub.html" aria-label="Africa Music - início">
-    <img src="studiomusic-icon.svg" alt="Logotipo Africa Music">
-    <span>Africa <strong>Music</strong></span>
-  </a>
-  <nav>
-    <a href="index.html">StudioMusic.AI</a>
-    <a href="login.html">Entrar</a>
-    <a class="hub-publish" id="hubPublish" href="login.html?next=artist-dashboard.html">Publicar música</a>
-  </nav>
+<body>
+<header class="hub-shell-header">
+<a class="hub-shell-brand" href="music-hub-content.html" target="hubContent"><img src="studiomusic-icon.svg" alt="Africa Music"><span>Africa <strong>Music</strong></span></a>
+<nav><a href="index.html" target="hubContent">StudioMusic.AI</a><a href="login.html" target="hubContent">Entrar</a><a class="publish" href="login.html?next=artist-dashboard.html" target="hubContent">Publicar música</a></nav>
 </header>
-<main class="hub-main">
-  <div class="hub-primary">
-  <section class="hub-intro">
-    <h1>África ouve-se aqui.</h1>
-    <p>Descobre artistas, explora géneros musicais e ouve as suas músicas.</p>
-  </section>
-
-  <section class="hub-sponsored" id="hubSponsored" hidden aria-label="Conteúdos patrocinados"><h2>Em destaque · Patrocinado</h2><div id="hubSponsoredItems"></div></section>
-  <section class="hub-discovery" aria-label="Pesquisa e géneros musicais">
-    <label class="hub-search">
-      <span class="material-icons" aria-hidden="true">search</span>
-      <input id="hubSearch" type="search" placeholder="Pesquisar artista, álbum ou música..." autocomplete="off">
-    </label>
-    <div class="hub-genres" id="hubGenres" aria-label="Filtrar por género">
-      <button class="genre-button active" type="button" data-genre="todos">Todos</button>
-      <button class="genre-button" type="button" data-genre="gospel">Gospel</button>
-      <button class="genre-button" type="button" data-genre="kizomba">Kizomba</button>
-      <button class="genre-button" type="button" data-genre="semba">Semba</button>
-      <button class="genre-button" type="button" data-genre="hip-hop">Hip-Hop</button>
-      <button class="genre-button" type="button" data-genre="r&b">R&amp;B</button>
-      <button class="genre-button" type="button" data-genre="pop">Pop</button>
-      <button class="genre-button" type="button" data-genre="afrobeat">Afrobeat</button>
-      <button class="genre-button" type="button" data-genre="outros">Outros</button>
-    </div>
-  </section>
-
-  <section class="hub-catalog">
-    <div class="hub-section-heading">
-      <div><h2>Artistas</h2><p id="hubCount">A carregar artistas...</p></div>
-      <button id="hubReload" type="button"><span class="material-icons">refresh</span> Actualizar</button>
-    </div>
-    <div id="hubArtists" class="hub-artists">
-      <p class="hub-loading">A carregar catálogo musical...</p>
-    </div>
-  </section>
-  </div>
-  <aside class="hub-ad-sidebar" aria-label="Espaço publicitário">
-    <div class="hub-ad-card">
-      <div class="hub-ad-topline"><span class="material-icons" aria-hidden="true">campaign</span><span>PUBLICIDADE</span></div>
-      <div class="hub-ad-placeholder" id="hubAds">
-        <span class="material-icons" aria-hidden="true">ads_click</span>
-        <strong>O seu anúncio aqui</strong>
-        <p>Espaço reservado para banners, marcas e parceiros do Africa Music.</p>
-      </div>
-      <span class="hub-ad-size">Espaço para banner publicitário</span>
-    </div>
-  </aside>
-</main>
-<section class="hub-player" id="hubPlayer" hidden aria-label="Leitor de música"><div class="hub-player-info"><strong id="hubPlayerTitle">Nenhuma música seleccionada</strong><span id="hubPlayerArtist">Africa Music</span></div><div class="hub-player-controls"><button id="hubPlayerPrev" type="button" aria-label="Música anterior"><span class="material-icons">skip_previous</span></button><button id="hubPlayerToggle" type="button" aria-label="Reproduzir ou pausar"><span class="material-icons">play_arrow</span></button><button id="hubPlayerNext" type="button" aria-label="Próxima música"><span class="material-icons">skip_next</span></button></div><div class="hub-player-timeline"><input id="hubPlayerProgress" type="range" min="0" max="1000" value="0" aria-label="Progresso da música"><span id="hubPlayerTime">0:00 / 0:00</span></div><audio id="hubAudio" preload="metadata"></audio></section>
-<footer class="hub-footer">© Africa Music · Uma plataforma StudioMusic.AI</footer>
-<script src="site-analytics.js"></script>
-<script src="music-hub.js"></script>
-</body>
-</html>
+<iframe id="hubContent" name="hubContent" src="music-hub-content.html" title="Africa Music — catálogo e páginas de artistas"></iframe>
+<section class="hub-global-player" aria-label="Leitor autónomo Africa Music">
+<div class="hgp-main">
+<div class="hgp-track"><img id="hgpCover" class="hgp-cover" src="studiomusic-icon.svg" alt=""><div class="hgp-meta"><strong id="hgpTitle">Africa Music</strong><span id="hgpArtist">Escolhe uma música para começar</span></div></div>
+<div class="hgp-controls"><button id="hgpPrev" title="Anterior" aria-label="Anterior"><span class="material-icons">skip_previous</span></button><button id="hgpPlay" class="main-play" title="Reproduzir ou pausar" aria-label="Reproduzir ou pausar"><span class="material-icons">play_arrow</span></button><button id="hgpNext" title="Seguinte" aria-label="Seguinte"><span class="material-icons">skip_next</span></button></div>
+<div class="hgp-tools"><button id="hgpShuffle" title="Aleatório" aria-label="Aleatório"><span class="material-icons">shuffle</span></button><button id="hgpRepeat" title="Repetir lista" aria-label="Repetir lista"><span class="material-icons">repeat</span></button><button id="hgpRepeatOne" title="Repetir música" aria-label="Repetir música"><span class="material-icons">repeat_one</span></button><button id="hgpBack" title="Voltar 10 segundos"><span class="material-icons">replay_10</span></button><button id="hgpForward" title="Avançar 10 segundos"><span class="material-icons">forward_10</span></button><button id="hgpQueueToggle" title="Fila de reprodução"><span class="material-icons">queue_music</span></button></div>
+</div>
+<div class="hgp-bottom"><span id="hgpCurrent">0:00</span><input id="hgpProgress" type="range" min="0" max="1000" value="0" aria-label="Progresso da música"><span id="hgpDuration">0:00</span><input id="hgpVolume" class="hgp-volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume"></div>
+<div id="hgpQueue" class="hgp-queue"></div>
+<audio id="hgpAudio" preload="metadata"></audio>
+</section>
+<script src="music-hub-player.js"></script>
+</body></html>
