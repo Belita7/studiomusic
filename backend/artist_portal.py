@@ -316,7 +316,7 @@ def admin_artist_tracks(status: str = "pending", user=Depends(_current_artist)):
             SELECT t.id, t.user_id, t.title, t.genre, t.album_title, t.cover_url,
                    t.file_size, t.download_policy, t.download_price, t.status,
                    t.play_count, t.download_count, t.created_at, t.updated_at,
-                   COALESCE(p.artist_name, u.name, u.username, u.email, 'Artista') AS artist_name,
+                   COALESCE(p.artist_name, u.name, u.email, 'Artista') AS artist_name,
                    p.avatar_url
             FROM artist_tracks t
             LEFT JOIN artist_profiles p ON p.user_id = t.user_id
