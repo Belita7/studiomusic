@@ -76,6 +76,51 @@
  $("hgpQueue").addEventListener("click",e=>{const b=e.target.closest("[data-queue-index]");if(b)playAt(Number(b.dataset.queueIndex));});
  audio.volume=.8;
 
+ // Mostrar Entrar ou Sair conforme a sessão real do utilizador.
+ const authLink=document.getElementById("hubAuthLink");
+ const clearAuthSession=()=>{
+  ["access_token","token","user"].forEach(key=>{
+   localStorage.removeItem(key);
+   sessionStorage.removeItem(key);
+  });
+ };
+ async function refreshAuthLink(){
+  if(!authLink)return;
+  const token=localStorage.getItem("access_token")||localStorage.getItem("token")||sessionStorage.getItem("access_token")||sessionStorage.getItem("token");
+  if(!token){
+   authLink.textContent="Entrar";
+   authLink.href="login.html";
+   authLink.onclick=null;
+   return;
+  }
+  try{
+   const response=await fetch(API+"/auth/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
+   if(!response.ok)throw new Error("Sessão inválida");
+   const payload=await response.json();
+   const user=payload.user||payload;
+   if(!user||typeof user!=="object"||!user.id)throw new Error("Sessão inválida");
+   authLink.textContent="Sair";
+   authLink.href="#logout";
+   authLink.onclick=event=>{
+    event.preventDefault();
+    clearAuthSession();
+    authLink.textContent="Entrar";
+    authLink.href="login.html";
+    authLink.onclick=null;
+    frame.src="music-hub-content.html";
+   };
+  }catch(_){
+   clearAuthSession();
+   authLink.textContent="Entrar";
+   authLink.href="login.html";
+   authLink.onclick=null;
+  }
+ }
+ refreshAuthLink();
+ window.addEventListener("storage",event=>{
+  if(["access_token","token","user"].includes(event.key))refreshAuthLink();
+ });
+
  // O botão Publicar respeita a sessão já iniciada e o tipo de conta.
  const publishLink=document.querySelector(".hub-shell-header .publish");
  publishLink?.addEventListener("click",async event=>{
