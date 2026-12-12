@@ -142,11 +142,9 @@
    const user=payload.user||payload;
    const role=String(user.role||user.account_type||user.user_type||"").toLowerCase();
    const admin=user.is_admin===true||user.is_admin===1||user.is_admin==="1"||user.is_admin==="true"||["admin","administrator","administrador"].includes(role);
-   if(admin){
-    window.location.href="admin.html";
-   }else{
-    frame.src="artist-dashboard.html";
-   }
+   // Publicar música abre a área de artista para qualquer conta autenticada,
+   // incluindo administradores. O painel admin continua separado no menu próprio.
+   frame.src="artist-dashboard.html";
   }catch(error){
    alert(error.message||"Não foi possível verificar a tua sessão.");
   }finally{
