@@ -4437,7 +4437,7 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
     # Músicas externas publicadas por artistas independentes.
     with get_connection() as connection:
         external = connection.execute("""
-            SELECT t.id, t.title, t.genre, t.album_title, a.cover_url AS album_cover_url,
+            SELECT t.id, t.user_id, t.title, t.genre, t.album_title, a.cover_url AS album_cover_url,
                    t.download_policy, t.download_price, t.created_at,
                    COALESCE(p.artist_name, u.name, u.email, 'Artista independente') AS artist_name,
                    p.avatar_url, p.cover_url
