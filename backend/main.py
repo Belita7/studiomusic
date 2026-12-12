@@ -125,6 +125,7 @@ from database import (
     consume_user_credit,
     restore_user_credit,
     get_user_credit_balance,
+    ensure_signup_song_credit,
     get_user_credit_summary,
     get_or_create_referral_code,
     get_referral_summary,
@@ -1829,6 +1830,11 @@ def login(
             detail="Email ou palavra-passe incorretos."
         )
 
+    # Garantir a oferta de lançamento também para contas criadas antes desta funcionalidade.
+    # A chave única (user_id, reward_code) impede concessões repetidas.
+    if not user.get("is_admin"):
+        ensure_signup_song_credit(int(user["id"]))
+
     token = create_access_token(
         user
     )
@@ -2372,8 +2378,11 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
     # O bypass vem do registo do utilizador validado pelo backend, nunca do frontend.
     admin_access = bool(user.get("is_admin"))
     test_access = is_mureka_test_user(user)
-    if not admin_access and not get_user_paid_subscription(user["id"]) and not test_access:
-        raise HTTPException(status_code=403, detail="A geração completa de músicas requer uma subscrição paga activa.")
+    # A oferta promocional permite gerar uma música mesmo sem subscrição paga.
+    # O saldo é validado no servidor e o crédito é consumido atomicamente mais abaixo.
+    has_available_credit = get_user_credit_balance(int(user["id"])) > 0
+    if not admin_access and not get_user_paid_subscription(user["id"]) and not test_access and not has_available_credit:
+        raise HTTPException(status_code=403, detail="Sem subscrição activa ou crédito gratuito disponível. A oferta de uma música já foi utilizada; escolha um plano para continuar.")
     if test_access and not admin_access:
         user_songs = get_songs() or []
         test_count = sum(1 for item in user_songs if isinstance(item, dict) and item.get("user_id") is not None and int(item.get("user_id")) == int(user["id"]))
@@ -2560,17 +2569,17 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         available = get_user_credit_balance(user["id"])
         raise HTTPException(status_code=402, detail=f"Créditos insuficientes. Saldo actual: {available}.")
 
-    # Créditos ganhos por convites só podem gerar música completa em Mureka 7.6.
+    # Créditos promocionais de registo/convite dão direito a uma música completa
+    # no modelo económico 7.6, sem permitir usar a oferta em modo instrumental.
     credit_source = get_credit_lot_source(credit_lot_id) if credit_lot_id is not None else None
-    referral_reward = credit_source == "referral"
-    if referral_reward:
+    promotional_credit = credit_source in {"signup", "referral"}
+    if promotional_credit:
         model = "mureka-7.6"
-        # O payload já foi construído acima; actualizar também o modelo enviado à API.
         payload["model"] = "mureka-7.6"
         if data.instrumental:
             if credit_lot_id is not None:
                 restore_user_credit(credit_lot_id)
-            raise HTTPException(status_code=400, detail="A recompensa de convite é válida para uma música completa, não instrumental.")
+            raise HTTPException(status_code=400, detail="A música promocional é válida para uma música completa, não instrumental.")
     song_prompt = prompt or lyrics or style or "Música completa StudioMusic.AI"
     try:
         song = create_song(
