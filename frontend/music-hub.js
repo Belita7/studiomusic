@@ -5,6 +5,7 @@ let hubPromotions = [];
 let selectedGenre = "todos";
 let activeAudio = null;
 let activeButton = null;
+let currentTrack = null;
 
 const hubEl = id => document.getElementById(id);
 const hubEsc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -36,52 +37,69 @@ function groupByArtist(tracks) {
   return [...groups.entries()].sort((a,b) => a[0].localeCompare(b[0], "pt"));
 }
 
-function stopActiveAudio() {
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-  }
-  if (activeButton) {
-    activeButton.innerHTML = '<span class="material-icons">play_arrow</span>';
-    activeButton.setAttribute("aria-label", "Reproduzir música");
-  }
-  activeAudio = null;
-  activeButton = null;
+function updatePlayerButtons() {
+  document.querySelectorAll("[data-play-id]").forEach(button => {
+    const playing = currentTrack && Number(button.dataset.playId) === trackId(currentTrack) && activeAudio && !activeAudio.paused;
+    button.innerHTML = '<span class="material-icons">' + (playing ? "pause" : "play_arrow") + '</span>';
+    button.setAttribute("aria-label", playing ? "Pausar música" : "Reproduzir música");
+  });
 }
-
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds)) return "0:00";
+  return Math.floor(seconds/60)+":"+Math.floor(seconds%60).toString().padStart(2,"0");
+}
+function updatePlayerDisplay() {
+  const player=hubEl("hubPlayer"); if(!player)return;
+  player.hidden=!currentTrack; if(!currentTrack)return;
+  hubEl("hubPlayerTitle").textContent=currentTrack.title||"Sem título";
+  hubEl("hubPlayerArtist").textContent=artistOf(currentTrack);
+  const duration=activeAudio?.duration||0, current=activeAudio?.currentTime||0;
+  hubEl("hubPlayerTime").textContent=formatTime(current)+" / "+formatTime(duration);
+  hubEl("hubPlayerProgress").value=duration?Math.round(current/duration*1000):0;
+  hubEl("hubPlayerToggle").innerHTML='<span class="material-icons">'+(activeAudio&&!activeAudio.paused?"pause":"play_arrow")+'</span>';
+  updatePlayerButtons();
+}
+function stopActiveAudio(reset=true) {
+  if(activeAudio){activeAudio.pause();if(reset)activeAudio.currentTime=0;}
+  activeAudio=null;activeButton=null;updatePlayerDisplay();
+}
 function playTrack(track, button) {
-  const src = audioUrl(track);
-  if (!src) return;
-  if (activeButton === button && activeAudio && !activeAudio.paused) {
-    activeAudio.pause();
-    button.innerHTML = '<span class="material-icons">play_arrow</span>';
-    button.setAttribute("aria-label", "Reproduzir música");
-    return;
+  const src=audioUrl(track);if(!src)return;
+  if(currentTrack&&trackId(currentTrack)===trackId(track)&&activeAudio){
+    if(activeAudio.paused)activeAudio.play().catch(()=>window.alert("Não foi possível reproduzir esta música."));
+    else activeAudio.pause();
+    updatePlayerDisplay();return;
   }
-  stopActiveAudio();
-  const audio = new Audio(src);
-  audio.preload = "none";
-  activeAudio = audio;
-  activeButton = button;
-  button.innerHTML = '<span class="material-icons">pause</span>';
-  button.setAttribute("aria-label", "Pausar música");
-  audio.play().then(() => {
-    if (window.StudioMusicAnalytics && track.source !== "artist") {
-      window.StudioMusicAnalytics.track("play_start", "hub", "/music-hub.html", trackId(track));
-    }
-  }).catch(() => {
-    stopActiveAudio();
-    window.alert("Não foi possível reproduzir esta música. Tenta novamente.");
-  });
-  audio.addEventListener("ended", stopActiveAudio);
-  audio.addEventListener("pause", () => {
-    if (activeAudio === audio && audio.currentTime > 0 && !audio.ended && activeButton) {
-      activeButton.innerHTML = '<span class="material-icons">play_arrow</span>';
-      activeButton.setAttribute("aria-label", "Reproduzir música");
-    }
-  });
+  if(activeAudio)activeAudio.pause();
+  currentTrack=track;activeButton=button||null;activeAudio=hubEl("hubAudio");
+  activeAudio.src=src;activeAudio.load();updatePlayerDisplay();
+  activeAudio.play().then(()=>{
+    if(window.StudioMusicAnalytics&&track.source!=="artist")window.StudioMusicAnalytics.track("play_start","hub","/music-hub.html",trackId(track));
+    updatePlayerDisplay();
+  }).catch(()=>{updatePlayerDisplay();window.alert("Não foi possível reproduzir esta música. Tenta novamente.");});
 }
-
+function playAdjacentTrack(direction) {
+  if(!currentTrack)return;
+  const list=filteredTracks(),index=list.findIndex(item=>trackId(item)===trackId(currentTrack));
+  if(list[index+direction])playTrack(list[index+direction],null);
+}
+function initHubPlayer() {
+  const audio=hubEl("hubAudio");if(!audio)return;
+  ["timeupdate","loadedmetadata","play","pause"].forEach(name=>audio.addEventListener(name,updatePlayerDisplay));
+  audio.addEventListener("ended",()=>playAdjacentTrack(1));
+  hubEl("hubPlayerToggle")?.addEventListener("click",()=>{
+    if(!activeAudio||!currentTrack)return;
+    if(activeAudio.paused)activeAudio.play().catch(()=>window.alert("Não foi possível reproduzir esta música."));
+    else activeAudio.pause();
+    updatePlayerDisplay();
+  });
+  hubEl("hubPlayerPrev")?.addEventListener("click",()=>playAdjacentTrack(-1));
+  hubEl("hubPlayerNext")?.addEventListener("click",()=>playAdjacentTrack(1));
+  hubEl("hubPlayerProgress")?.addEventListener("input",event=>{
+    if(activeAudio?.duration)activeAudio.currentTime=activeAudio.duration*Number(event.target.value)/1000;
+  });
+  updatePlayerDisplay();
+}
 function downloadMarkup(track) {
   // Só disponibiliza download quando o backend autoriza explicitamente.
   // As músicas internas do StudioMusic.AI permanecem apenas para streaming.
@@ -177,6 +195,7 @@ hubEl("hubArtists")?.addEventListener("click", event => {
   if (track) playTrack(track, button);
 });
 
+initHubPlayer();
 loadHubCatalog();
 
 async function loadSponsored(){
