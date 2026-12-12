@@ -17,10 +17,15 @@ const PROFILE_ENDPOINT = `${API_BASE_URL}/auth/me`;
 const USER_PAGE = "index.html";
 const ADMIN_PAGE = "admin.html";
 
+// Preservar o percurso de origem ao oferecer criação de conta.
+const registerLink = document.querySelector(".register-link a");
+if (registerLink && safeNext) registerLink.href = "register.html?next=" + encodeURIComponent(safeNext);
+
 // Destino permitido para o fluxo de publicação da Africa Music.
 // Não aceitar URLs externas vindas do parâmetro next.
 const requestedNext = new URLSearchParams(window.location.search).get("next");
-const safeNext = requestedNext === "artist-dashboard.html" ? requestedNext : null;
+const allowedNext = new Set(["artist-dashboard.html", "studio-generator"]);
+const safeNext = allowedNext.has(requestedNext) ? requestedNext : null;
 
 
 // ============================================================
@@ -415,7 +420,9 @@ async function loginUser(event) {
 
         // A função administrativa tem sempre prioridade sobre o destino
         // opcional de publicação enviado pelo Africa Music.
-        const destination = safeNext || (isAdministrator(user) ? ADMIN_PAGE : USER_PAGE);
+        const destination = safeNext === "artist-dashboard.html"
+            ? "artist-dashboard.html"
+            : (isAdministrator(user) ? ADMIN_PAGE : USER_PAGE);
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -449,7 +456,7 @@ async function loginUser(event) {
 
         setTimeout(() => {
 
-            if (isAdministrator(user) && !safeNext && window.top !== window.self) {
+            if (isAdministrator(user) && safeNext !== "artist-dashboard.html" && window.top !== window.self) {
                 window.top.location.replace(destination);
             } else {
                 window.location.replace(destination);
