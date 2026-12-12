@@ -17,15 +17,17 @@ const PROFILE_ENDPOINT = `${API_BASE_URL}/auth/me`;
 const USER_PAGE = "index.html";
 const ADMIN_PAGE = "admin.html";
 
-// Preservar o percurso de origem ao oferecer criação de conta.
-const registerLink = document.querySelector(".register-link a");
-if (registerLink && safeNext) registerLink.href = "register.html?next=" + encodeURIComponent(safeNext);
-
 // Destino permitido para o fluxo de publicação da Africa Music.
 // Não aceitar URLs externas vindas do parâmetro next.
 const requestedNext = new URLSearchParams(window.location.search).get("next");
 const allowedNext = new Set(["artist-dashboard.html", "studio-generator"]);
 const safeNext = allowedNext.has(requestedNext) ? requestedNext : null;
+
+// Preservar o percurso de origem ao oferecer criação de conta.
+const registerLink = document.querySelector(".register-link a");
+if (registerLink && safeNext) {
+    registerLink.href = "register.html?next=" + encodeURIComponent(safeNext);
+}
 
 
 // ============================================================
