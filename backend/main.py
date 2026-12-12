@@ -4453,13 +4453,17 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
         track_id = int(track["id"])
         items.append({
             "id": -track_id,
+            "artist_id": int(track["user_id"]),
             "title": track["title"],
             "style": track["genre"],
             "genre": track["genre"],
             "album_title": track["album_title"] or "Lançamentos",
             "owner_name": track["artist_name"],
             "artist_name": track["artist_name"],
-            "cover_url": track["album_cover_url"] or track["cover_url"] or track["avatar_url"],
+            "avatar_url": track["avatar_url"],
+            "artist_cover_url": track["cover_url"],
+            "album_cover_url": track["album_cover_url"],
+            "cover_url": track["album_cover_url"] or "",
             "audio_url": f"/api/music-hub/artist-audio/{track_id}",
             "download_url": f"/api/music-hub/artist-download/{track_id}" if track["download_policy"] == "free" else None,
             "download_allowed": track["download_policy"] == "free" if track["download_policy"] == "free" else "paid",
