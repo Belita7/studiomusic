@@ -402,9 +402,11 @@ def public_artist_tracks(limit: int = 300):
         rows = conn.execute("""
             SELECT t.id, t.user_id, t.title, t.genre, t.album_title, t.cover_url AS album_cover_url,
                    t.download_policy, t.download_price, t.play_count, t.download_count, t.created_at,
-                   p.artist_name, p.bio, p.avatar_url, p.cover_url AS artist_cover_url
+                   COALESCE(p.artist_name, u.name, u.email, 'Artista independente') AS artist_name,
+                   p.bio, p.avatar_url, p.cover_url AS artist_cover_url
             FROM artist_tracks t
-            INNER JOIN artist_profiles p ON p.user_id = t.user_id
+            LEFT JOIN artist_profiles p ON p.user_id = t.user_id
+            LEFT JOIN users u ON u.id = t.user_id
             WHERE t.status = 'approved'
             ORDER BY t.created_at DESC, t.id DESC
             LIMIT ?
