@@ -2630,7 +2630,7 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
             "provider": "mureka", "mode": "generate",
             "submission": result, "credit_lot_id": credit_lot_id,
             "credit_source": credit_source,
-            "referral_reward": referral_reward,
+            "referral_reward": credit_source == "referral",
             "admin_unlimited_generation": admin_access,
             "reference_id": reference_id or None,
             "vocal_id": vocal_id or None
