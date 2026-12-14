@@ -189,11 +189,21 @@ def admin_create_ad(data:AdCreate, admin=Depends(_admin)):
     if not data.image_url.startswith("https://") or not data.target_url.startswith("https://"):
         raise HTTPException(status_code=422,detail="Imagem e destino devem usar HTTPS.")
     now=datetime.utcnow().isoformat()
+    advertiser=data.advertiser.strip()
+    title=data.title.strip()
     with get_connection() as db:
+        existing=db.execute("""SELECT id,status FROM africa_ads
+            WHERE LOWER(TRIM(advertiser))=LOWER(?) AND LOWER(TRIM(title))=LOWER(?)
+              AND TRIM(image_url)=? AND TRIM(target_url)=?
+              AND status IN ('pending','approved')
+            ORDER BY id LIMIT 1""",(advertiser,title,data.image_url.strip(),data.target_url.strip())).fetchone()
+        if existing:
+            return {"success":True,"ad_id":existing["id"],"status":existing["status"],"duplicate":True,
+                    "message":"Este anúncio já está registado; foi reutilizado o registo existente."}
         cur=db.execute("""INSERT INTO africa_ads(advertiser,title,image_url,target_url,status,created_at,updated_at)
-            VALUES(?,?,?,?,'pending',?,?) RETURNING id""",(data.advertiser.strip(),data.title.strip(),data.image_url,data.target_url,now,now))
+            VALUES(?,?,?,?,'pending',?,?) RETURNING id""",(advertiser,title,data.image_url.strip(),data.target_url.strip(),now,now))
         row=cur.fetchone()
-    return {"success":True,"ad_id":row["id"],"status":"pending"}
+    return {"success":True,"ad_id":row["id"],"status":"pending","duplicate":False}
 
 @router.patch("/api/admin/africa/ads/{ad_id}")
 def admin_update_ad(ad_id:int,status:str,admin=Depends(_admin)):
@@ -206,6 +216,36 @@ def admin_update_ad(ad_id:int,status:str,admin=Depends(_admin)):
         ends=(now+timedelta(days=30)).isoformat() if status=="approved" else None
         db.execute("UPDATE africa_ads SET status=?,starts_at=COALESCE(starts_at,?),ends_at=?,updated_at=? WHERE id=?",(status,starts,ends,now.isoformat(),ad_id))
     return {"success":True,"status":status}
+
+@router.post("/api/admin/africa/ads/deduplicate")
+def admin_deduplicate_ads(admin=Depends(_admin)):
+    """Consolida anúncios rigorosamente iguais, preservando o registo mais antigo."""
+    removed=0
+    now=datetime.utcnow().isoformat()
+    with get_connection() as db:
+        rows=db.execute("""SELECT id,advertiser,title,image_url,target_url,impressions,clicks
+            FROM africa_ads ORDER BY id ASC""").fetchall()
+        groups={}
+        for row in rows:
+            key=(str(row["advertiser"] or "").strip().casefold(),
+                 str(row["title"] or "").strip().casefold(),
+                 str(row["image_url"] or "").strip(),
+                 str(row["target_url"] or "").strip())
+            groups.setdefault(key,[]).append(dict(row))
+        for group in groups.values():
+            if len(group)<2:
+                continue
+            keeper=group[0]
+            duplicates=group[1:]
+            total_impressions=sum(int(item.get("impressions") or 0) for item in group)
+            total_clicks=sum(int(item.get("clicks") or 0) for item in group)
+            db.execute("UPDATE africa_ads SET impressions=?,clicks=?,updated_at=? WHERE id=?",
+                       (total_impressions,total_clicks,now,keeper["id"]))
+            ids=[int(item["id"]) for item in duplicates]
+            placeholders=",".join(["?"]*len(ids))
+            db.execute(f"DELETE FROM africa_ads WHERE id IN ({placeholders})",ids)
+            removed+=len(ids)
+    return {"success":True,"removed":removed,"message":f"{removed} anúncio(s) duplicado(s) removido(s)."}
 
 @router.get("/api/music-hub/ads")
 def public_ads():
