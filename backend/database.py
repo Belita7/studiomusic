@@ -74,7 +74,8 @@ def _translate_sql(sql):
         if not re.search(r"ON\s+CONFLICT", sql, re.I):
             sql = sql.rstrip().rstrip(';') + " ON CONFLICT DO NOTHING"
     sql = re.sub(r"\bMIN\(credits_total,\s*credits_remaining\s*\+\s*1\)", "LEAST(credits_total, credits_remaining + 1)", sql, flags=re.I)
-    sql = re.sub(r"expires_at\s*=\s*''", "FALSE", sql, flags=re.I)
+    # Keep text-column empty-string checks intact; replacing them with FALSE
+    # after a table alias produced invalid SQL such as s.FALSE in PostgreSQL.
     # Replace qmark placeholders; all app SQL uses positional parameters.
     sql = sql.replace('?', '%s')
     return sql
