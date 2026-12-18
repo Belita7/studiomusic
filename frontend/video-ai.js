@@ -78,9 +78,55 @@ function renderSceneVisualPreview(){
   });
   box.appendChild(grid);
 }
+function renderSceneEditor(){
+  const box=$("sceneScriptEditor");
+  if(!box)return;
+  box.innerHTML="";
+  if(!generatedStoryboard||!Array.isArray(generatedStoryboard.scenes))return;
+  const heading=document.createElement("strong");
+  heading.className="va-scene-editor-heading";
+  heading.textContent="Editar roteiro cena a cena";
+  box.appendChild(heading);
+  const help=document.createElement("p");
+  help.className="va-scene-editor-help";
+  help.textContent="As alterações ficam guardadas no roteiro deste projecto e serão enviadas na geração.";
+  box.appendChild(help);
+  const fields=[
+    ["setting","Ambiente / local"],
+    ["visual_action","Acção visual"],
+    ["narration","Narração"],
+    ["dialogue","Diálogo"],
+    ["image_prompt","Prompt visual"],
+    ["camera_direction","Orientação de câmara"]
+  ];
+  generatedStoryboard.scenes.forEach((scene,index)=>{
+    const card=document.createElement("section");
+    card.className="va-scene-editor-card";
+    const title=document.createElement("h4");
+    title.textContent="Cena "+(scene.number||index+1);
+    card.appendChild(title);
+    fields.forEach(([key,label])=>{
+      const wrap=document.createElement("label");
+      wrap.className="va-scene-editor-field";
+      const caption=document.createElement("span");
+      caption.textContent=label;
+      const input=document.createElement("textarea");
+      input.rows=key==="dialogue"||key==="narration"?2:3;
+      input.value=scene[key]||"";
+      input.placeholder=label+"...";
+      input.addEventListener("input",()=>{
+        scene[key]=input.value;
+        if(key==="setting"||key==="visual_action")renderSceneVisualPreview();
+      });
+      wrap.append(caption,input);
+      card.appendChild(wrap);
+    });
+    box.appendChild(card);
+  });
+}
 function toggleStoryPrompt(){$("storyPromptWrap").hidden=$("videoStyle").value!=="story";}
 $("videoStyle").addEventListener("change",toggleStoryPrompt);toggleStoryPrompt();
-$("createStoryboard").addEventListener("click",async()=>{const prompt=$("storyPrompt").value.trim();if(prompt.length<20){message("Descreve a história com pelo menos 20 caracteres.",true);return;}const button=$("createStoryboard");button.disabled=true;$("storyboardPreview").textContent="A criar roteiro...";try{const data=await api("/storyboard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({story_prompt:prompt})});generatedStoryboard=data.script;renderSceneImageAssignments();renderSceneVisualPreview();const lines=[data.script.title||"Roteiro",data.script.logline||"",...(data.script.characters||[]).map(c=>"Personagem: "+c.name+" — "+c.description),...(data.script.scenes||[]).flatMap(s=>["Cena "+s.number+": "+s.setting+" | "+s.visual_action+(s.narration?" | Narração: "+s.narration:"")+(s.dialogue?" | Diálogo: "+s.dialogue:""),"PROMPT VISUAL: "+(s.image_prompt||"Prompt visual não fornecido pelo modelo."),"Câmara: "+(s.camera_direction||"Enquadramento cinematográfico")])];$("storyboardPreview").textContent=lines.join("\n");message("Roteiro criado. Revê-o antes de criar o vídeo.");}catch(e){generatedStoryboard=null;$("storyboardPreview").textContent="";message(e.message,true);}finally{button.disabled=false;}});
+$("createStoryboard").addEventListener("click",async()=>{const prompt=$("storyPrompt").value.trim();if(prompt.length<20){message("Descreve a história com pelo menos 20 caracteres.",true);return;}const button=$("createStoryboard");button.disabled=true;$("storyboardPreview").textContent="A criar roteiro...";try{const data=await api("/storyboard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({story_prompt:prompt})});generatedStoryboard=data.script;renderSceneImageAssignments();renderSceneVisualPreview();renderSceneEditor();const lines=[data.script.title||"Roteiro",data.script.logline||"",...(data.script.characters||[]).map(c=>"Personagem: "+c.name+" — "+c.description),...(data.script.scenes||[]).flatMap(s=>["Cena "+s.number+": "+s.setting+" | "+s.visual_action+(s.narration?" | Narração: "+s.narration:"")+(s.dialogue?" | Diálogo: "+s.dialogue:""),"PROMPT VISUAL: "+(s.image_prompt||"Prompt visual não fornecido pelo modelo."),"Câmara: "+(s.camera_direction||"Enquadramento cinematográfico")])];$("storyboardPreview").textContent=lines.join("\n");message("Roteiro criado. Revê-o antes de criar o vídeo.");}catch(e){generatedStoryboard=null;$("storyboardPreview").textContent="";message(e.message,true);}finally{button.disabled=false;}});
 $("audioFile").addEventListener("change",()=>{$("audioName").textContent=$("audioFile").files[0]?.name||"Nenhuma música seleccionada.";});
 async function upload(projectId,path,file){const form=new FormData();form.append("file",file);return api("/projects/"+projectId+"/"+path,{method:"POST",body:form});}
 async function startGeneration(){const button=$("createVideo");button.disabled=true;message("A preparar o projecto...");try{const images=[...$("imageFiles").files];const audio=$("audioFile").files[0];if(!images.length)throw new Error("Selecciona pelo menos uma fotografia.");if(images.length>30)throw new Error("O máximo é 30 fotografias.");if(!audio)throw new Error("Selecciona a música original.");const style=$("videoStyle").value;const storyPrompt=$("storyPrompt").value.trim();if(style==="story"&&storyPrompt.length<20)throw new Error("Descreve a ideia da história com pelo menos 20 caracteres.");if(style==="story"&&!generatedStoryboard)throw new Error("Cria primeiro o roteiro com o botão próprio.");const sceneImageIndices=style==="story"?[...$("sceneImageAssignments").querySelectorAll("select[data-scene-index]")].map(el=>Number(el.value)):[];if(style==="story"&&sceneImageIndices.length!==(generatedStoryboard.scenes||[]).length)throw new Error("Associa uma fotografia a cada cena antes de gerar o vídeo.");if(images.some(f=>f.size>12*1024*1024))throw new Error("Cada fotografia deve ter no máximo 12 MB.");if(audio.size>30*1024*1024)throw new Error("A música deve ter no máximo 30 MB.");const created=await api("/projects",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:$("projectTitle").value.trim()||"Novo vídeo"})});activeProjectId=created.project_id;for(let i=0;i<images.length;i++){message("A carregar fotografia "+(i+1)+" de "+images.length+"...");await upload(activeProjectId,"images",images[i]);}message("A carregar a música original...");await upload(activeProjectId,"audio",audio);message("A enviar o vídeo para geração...");await api("/projects/"+activeProjectId+"/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({style,resolution:$("videoResolution").value,story_prompt:style==="story"?storyPrompt:"",story_script:style==="story"?generatedStoryboard:null,scene_image_indices:style==="story"?sceneImageIndices:[]})});message("Pedido enviado! Podes acompanhar o progresso no histórico.");await loadHistory();watchProject(activeProjectId);}catch(error){message(error.message,true);button.disabled=false;}}
