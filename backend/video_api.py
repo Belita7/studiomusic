@@ -8,10 +8,12 @@ import math
 import mimetypes
 import tempfile
 import uuid
+import threading
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from database import get_connection, get_user_subscription, get_plan_by_code
@@ -22,6 +24,8 @@ from video_storage import (
 )
 
 logger = logging.getLogger("studiomusic.video")
+_worker_lock = threading.Lock()
+_worker_started = False
 router = APIRouter(prefix="/api/video", tags=["Video AI"])
 
 RETENTION_DAYS = {"free": 3, "starter": 7, "basic": 15, "premium": 30, "admin": 90}
@@ -94,6 +98,7 @@ def configure_video_router(auth_dependency):
     global _auth_dependency
     _auth_dependency = auth_dependency
     router.routes.clear()
+    _start_video_worker()
 
     @router.get("/limits")
     def limits(user=Depends(_auth_dependency)):
@@ -199,7 +204,7 @@ def configure_video_router(auth_dependency):
         return {"success": True, "audio_uploaded": True}
 
     @router.post("/projects/{project_id}/generate", status_code=202)
-    def generate(project_id: int, data: GenerateRequest, background: BackgroundTasks, user=Depends(_auth_dependency)):
+    def generate(project_id: int, data: GenerateRequest, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
         if project.get("status") in {"queued", "processing", "completed"}:
             raise HTTPException(status_code=409, detail="Este projecto já está em processamento ou concluído.")
@@ -238,8 +243,8 @@ def configure_video_router(auth_dependency):
                 if not row:
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, duration, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -247,13 +252,12 @@ def configure_video_router(auth_dependency):
         else:
             with get_connection() as conn:
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, duration, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
                 conn.commit()
-        background.add_task(_render_job, project_id, int(user["id"]), images, project["audio_object_key"], data.resolution, data.style, duration, limits["videos"] is not None, month)
         return {"success": True, "project_id": project_id, "status": "queued", "duration_seconds": duration}
 
     @router.get("/projects/{project_id}/status")
@@ -338,6 +342,65 @@ def _public_project(project):
         "files_expired": bool(project.get("files_deleted_at")) or bool(project.get("expires_at") and project.get("expires_at") <= datetime.now(timezone.utc)),
         "ready_to_download": project.get("status") == "completed" and bool(project.get("output_object_key")) and not bool(project.get("files_deleted_at")),
     }
+
+
+def _start_video_worker():
+    """Start one polling worker per API process; queued jobs live in PostgreSQL."""
+    global _worker_started
+    with _worker_lock:
+        if _worker_started:
+            return
+        thread = threading.Thread(target=_video_worker_loop, name="video-ai-worker", daemon=True)
+        thread.start()
+        _worker_started = True
+
+
+def _video_worker_loop():
+    """Claim durable jobs with SKIP LOCKED and recover abandoned leases."""
+    while True:
+        try:
+            with get_connection() as conn:
+                # A render is capped at five minutes of audio; 30 minutes gives
+                # slow Render instances room while recovering jobs after crashes.
+                conn.execute(
+                    """UPDATE video_projects
+                       SET status = 'queued', updated_at = NOW()
+                       WHERE status = 'processing'
+                         AND updated_at < NOW() - INTERVAL '30 minutes'"""
+                )
+                row = conn.execute(
+                    """WITH candidate AS (
+                           SELECT id FROM video_projects
+                           WHERE status = 'queued'
+                           ORDER BY created_at ASC, id ASC
+                           FOR UPDATE SKIP LOCKED
+                           LIMIT 1
+                       )
+                       UPDATE video_projects AS project
+                       SET status = 'processing', updated_at = NOW()
+                       FROM candidate
+                       WHERE project.id = candidate.id
+                       RETURNING project.*"""
+                ).fetchone()
+                conn.commit()
+            if row:
+                job = dict(row)
+                images = job.get("image_object_keys") or []
+                if isinstance(images, str):
+                    images = json.loads(images)
+                usage_month = job.get("usage_month")
+                month = usage_month.isoformat() if hasattr(usage_month, "isoformat") else str(usage_month or date.today().replace(day=1))
+                _render_job(
+                    int(job["id"]), int(job["user_id"]), images,
+                    job["audio_object_key"], job["resolution"], job["style"],
+                    int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
+                    month,
+                )
+            else:
+                time.sleep(5)
+        except Exception:
+            logger.exception("Erro no worker persistente de Video AI")
+            time.sleep(10)
 
 
 def _render_job(project_id, user_id, image_keys, audio_key, resolution, style, duration, charged, month):
