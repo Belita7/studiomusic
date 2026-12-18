@@ -33,3 +33,19 @@ The quota is reserved atomically when a render is accepted and returned if rende
 - Cloudflare R2 must be private and accessible with the existing R2 environment variables.
 - The backend startup migration creates `video_projects` and `video_monthly_usage`.
 - These routes are on the feature branch only until the PR is reviewed and merged.
+
+
+## Temporary file retention and automatic cleanup
+
+Each project receives a retention period when it is created. The period is saved
+with the project so later plan changes do not shorten or extend an existing project:
+Free 3 days, Starter 7 days, Basic 15 days, Premium 30 days, Admin 90 days.
+The expiry applies to uploaded images, the original audio and the rendered MP4.
+The project record remains in history and reports files_expired=true after
+its files are removed. Download requests then return HTTP 410.
+
+A daily Render Cron Job must run from the backend directory with command
+python video_cleanup.py. It deletes expired private R2 objects and records
+completion in PostgreSQL. If an object deletion fails, the project remains
+eligible for the next cleanup run. Users can also delete a project immediately
+through DELETE /api/video/projects/{id}.
