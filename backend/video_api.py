@@ -26,10 +26,10 @@ router = APIRouter(prefix="/api/video", tags=["Video AI"])
 RETENTION_DAYS = {"free": 3, "starter": 7, "basic": 15, "premium": 30, "admin": 90}
 
 PLAN_LIMITS = {
-    "free": {"videos": 2, "seconds": 30, "max_duration": 30, "resolution": "720p"},
-    "starter": {"videos": 4, "seconds": 60, "max_duration": 60, "resolution": "720p"},
-    "basic": {"videos": 8, "seconds": 120, "max_duration": 120, "resolution": "720p"},
-    "premium": {"videos": 16, "seconds": 180, "max_duration": 180, "resolution": "1080p"},
+    "free": {"videos": 2, "seconds": 60, "max_duration": 30, "resolution": "720p"},
+    "starter": {"videos": 4, "seconds": 240, "max_duration": 60, "resolution": "720p"},
+    "basic": {"videos": 8, "seconds": 960, "max_duration": 120, "resolution": "720p"},
+    "premium": {"videos": 16, "seconds": 2880, "max_duration": 180, "resolution": "1080p"},
 }
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 MAX_AUDIO_BYTES = 30 * 1024 * 1024
@@ -116,7 +116,7 @@ def configure_video_router(auth_dependency):
             row = conn.execute(
                 """INSERT INTO video_projects
                    (user_id, title, status, retention_days, expires_at)
-                   VALUES (?, ?, 'draft', ?, NOW() + (? * INTERVAL '1 day'))
+                   VALUES (?, ?, 'draft', ?, NULL)
                    RETURNING id""",
                 (int(user["id"]), data.title.strip(), retention_days, retention_days),
             ).fetchone()
@@ -354,7 +354,7 @@ def _render_job(project_id, user_id, image_keys, audio_key, resolution, style, d
             upload_file(output_path, output_key, "video/mp4")
         with get_connection() as conn:
             conn.execute(
-                "UPDATE video_projects SET status = 'completed', output_object_key = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                "UPDATE video_projects SET status = 'completed', output_object_key = ?, error_message = NULL, expires_at = NOW() + (retention_days * INTERVAL '1 day'), updated_at = NOW() WHERE id = ? AND user_id = ?",
                 (output_key, project_id, user_id),
             )
             conn.commit()
