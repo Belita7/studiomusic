@@ -7,7 +7,7 @@ import logging
 import mimetypes
 import tempfile
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -269,7 +269,8 @@ def configure_video_router(auth_dependency):
     @router.get("/projects/{project_id}/download")
     def download(project_id: int, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
-        if project.get("files_deleted_at") or not project.get("output_object_key"):
+        expires_at = project.get("expires_at")
+        if project.get("files_deleted_at") or (expires_at and expires_at <= datetime.now(timezone.utc)) or not project.get("output_object_key"):
             raise HTTPException(status_code=410, detail="Os ficheiros deste projecto expiraram e foram eliminados.")
         if project["status"] != "completed":
             raise HTTPException(status_code=409, detail="O vídeo ainda não está disponível.")
@@ -286,6 +287,15 @@ def configure_video_router(auth_dependency):
         if isinstance(keys, str):
             keys = json.loads(keys)
         keys += [project.get("audio_object_key"), project.get("output_object_key")]
+        deletion_failed = False
+        for key in dict.fromkeys(key for key in keys if key):
+            try:
+                delete_object(key)
+            except Exception:
+                deletion_failed = True
+                logger.exception("Falha ao remover objecto do projecto %s", project_id)
+        if deletion_failed:
+            raise HTTPException(status_code=503, detail="Não foi possível apagar todos os ficheiros. Tenta novamente.")
         with get_connection() as conn:
             conn.execute(
                 """UPDATE video_projects
@@ -297,12 +307,6 @@ def configure_video_router(auth_dependency):
                 (project_id, int(user["id"])),
             )
             conn.commit()
-        for key in keys:
-            if key:
-                try:
-                    delete_object(key)
-                except Exception:
-                    logger.warning("Falha ao remover objecto do projecto %s", project_id)
         return {"success": True, "deleted": True}
 
 
@@ -324,7 +328,7 @@ def _public_project(project):
         "updated_at": str(project.get("updated_at") or ""),
         "expires_at": str(project.get("expires_at") or ""),
         "retention_days": project.get("retention_days"),
-        "files_expired": bool(project.get("files_deleted_at")),
+        "files_expired": bool(project.get("files_deleted_at")) or bool(project.get("expires_at") and project.get("expires_at") <= datetime.now(timezone.utc)),
         "ready_to_download": project.get("status") == "completed" and bool(project.get("output_object_key")) and not bool(project.get("files_deleted_at")),
     }
 
