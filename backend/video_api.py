@@ -63,6 +63,8 @@ class GenerateRequest(BaseModel):
     story_prompt: str = Field(default="", max_length=1200)
     story_script: dict | None = None
     scene_image_indices: list[int] | None = None
+    audio_start_seconds: float = Field(default=0, ge=0, le=300)
+    audio_duration_seconds: float | None = Field(default=None, gt=0, le=300)
 
 
 class StoryboardRequest(BaseModel):
@@ -408,8 +410,16 @@ def configure_video_router(auth_dependency):
                 duration = math.ceil(probe_duration(audio_check))
         except (VideoEngineError, VideoStorageError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+        audio_total = float(probe_duration(audio_check))
+        audio_start = float(data.audio_start_seconds or 0)
+        if audio_start >= audio_total:
+            raise HTTPException(status_code=422, detail="O início do trecho está fora da duração da música.")
+        selected_duration = float(data.audio_duration_seconds or min(audio_total - audio_start, limits["max_duration"]))
+        if selected_duration <= 0 or audio_start + selected_duration > audio_total + 0.05:
+            raise HTTPException(status_code=422, detail="O trecho seleccionado ultrapassa a duração da música.")
+        duration = math.ceil(selected_duration)
         if duration > limits["max_duration"]:
-            raise HTTPException(status_code=403, detail=f"O teu plano permite vídeos até {limits['max_duration']} segundos.")
+            raise HTTPException(status_code=403, detail=f"O teu plano permite vídeos até {limits['max_duration']} segundos. Reduz a duração do trecho.")
         month = date.today().replace(day=1).isoformat()
         if limits["videos"] is not None:
             with get_connection() as conn:
@@ -429,7 +439,7 @@ def configure_video_router(auth_dependency):
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
                 updated = conn.execute(
                     "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -438,7 +448,7 @@ def configure_video_router(auth_dependency):
             with get_connection() as conn:
                 updated = conn.execute(
                     "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -596,7 +606,7 @@ def _job_arguments(job):
         int(job["id"]), int(job["user_id"]), images, scene_image_indices, scene_voice_keys,
         job["audio_object_key"], job["resolution"], job["style"],
         int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
-        month,
+        month, (job.get("story_script") or {}).get("_audio_segment", {}) if isinstance(job.get("story_script"), dict) else {},
     )
 
 
@@ -614,7 +624,7 @@ def _video_worker_loop():
             time.sleep(10)
 
 
-def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voice_keys, audio_key, resolution, style, duration, charged, month):
+def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voice_keys, audio_key, resolution, style, duration, charged, month, audio_segment=None):
     """Render in a temporary directory; persist only private R2 object keys."""
     try:
         with get_connection() as conn:
@@ -641,7 +651,8 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voic
                 voice_path = root / f"voice-{scene_number:02d}{Path(voice_key).suffix.lower()}"
                 download_file(voice_key, voice_path)
                 local_voice_tracks.append((scene_number, voice_path))
-            render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style, voice_tracks=local_voice_tracks)
+            segment = audio_segment or {}
+            render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style, voice_tracks=local_voice_tracks, audio_start_seconds=float(segment.get("start", 0)), audio_duration_seconds=float(segment.get("duration", duration)))
             output_key = f"users/{user_id}/video/{project_id}/output/{uuid.uuid4().hex}.mp4"
             upload_file(output_path, output_key, "video/mp4")
         with get_connection() as conn:
