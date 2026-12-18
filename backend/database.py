@@ -155,6 +155,52 @@ def rows_to_dict(rows):
 # INICIALIZAÇÃO
 # ============================================================
 
+
+def ensure_video_ai_schema():
+    """Create private video project and monthly quota tables safely."""
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS video_projects (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title TEXT NOT NULL DEFAULT 'Novo vídeo',
+                status TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft', 'queued', 'processing', 'completed', 'failed', 'deleted')),
+                image_object_keys JSONB NOT NULL DEFAULT '[]'::jsonb,
+                audio_object_key TEXT,
+                output_object_key TEXT,
+                duration_seconds INTEGER,
+                resolution TEXT NOT NULL DEFAULT '720p'
+                    CHECK (resolution IN ('720p', '1080p')),
+                style TEXT NOT NULL DEFAULT 'cinematic'
+                    CHECK (style IN ('cinematic', 'depth3d')),
+                error_message TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS video_monthly_usage (
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                usage_month DATE NOT NULL,
+                videos_used INTEGER NOT NULL DEFAULT 0 CHECK (videos_used >= 0),
+                seconds_used INTEGER NOT NULL DEFAULT 0 CHECK (seconds_used >= 0),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (user_id, usage_month)
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_video_projects_user_created
+            ON video_projects(user_id, created_at DESC)
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_video_projects_status
+            ON video_projects(status, updated_at)
+        """)
+        connection.commit()
+
+
+
 def init_database():
     """Apply the PostgreSQL schema once and ensure compatibility columns exist."""
     schema_path = BASE_DIR / "studiomusic.sql"
