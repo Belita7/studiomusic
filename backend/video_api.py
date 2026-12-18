@@ -10,6 +10,9 @@ import tempfile
 import uuid
 import threading
 import time
+import os
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -55,6 +58,64 @@ class ProjectCreate(BaseModel):
 class GenerateRequest(BaseModel):
     resolution: str = Field(default="720p", pattern="^(720p|1080p)$")
     style: str = Field(default="cinematic", pattern="^(cinematic|depth3d|promo|story)$")
+    story_prompt: str = Field(default="", max_length=1200)
+    story_script: dict | None = None
+
+
+class StoryboardRequest(BaseModel):
+    story_prompt: str = Field(min_length=20, max_length=1200)
+
+
+FREE_GEMINI_MODELS = {
+    "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite", "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+}
+
+
+def _generate_storyboard(prompt: str):
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_STORY_MODEL", "gemini-3.5-flash-lite").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY não está configurada no Render.")
+    if model not in FREE_GEMINI_MODELS:
+        raise HTTPException(status_code=503, detail="O modelo configurado não está na lista permitida de modelos Gemini com nível gratuito. Nenhum modelo pago será utilizado.")
+    instruction = (
+        "Cria um roteiro audiovisual em português para um videoclip musical. "
+        "Devolve APENAS JSON válido com as chaves title, logline, characters e scenes. "
+        "characters é uma lista de objectos com name, description e role. "
+        "scenes é uma lista de 4 a 8 objectos com number, setting, visual_action, narration e dialogue. "
+        "Usa narração e diálogos curtos, coerência narrativa e cenas filmáveis com fotografias/imagens. "
+        "Não inventes que foram criadas imagens ou personagens reais. Ideia: " + prompt
+    )
+    body = json.dumps({
+        "contents": [{"parts": [{"text": instruction}]}],
+        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        raw = result["candidates"][0]["content"]["parts"][0]["text"]
+        script = json.loads(raw)
+        if not isinstance(script.get("scenes"), list) or not script["scenes"]:
+            raise ValueError("O roteiro não contém cenas.")
+        return script
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        if exc.code == 429:
+            raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida. Tenta novamente mais tarde; não será activado um modelo pago.")
+        if exc.code in (403, 404):
+            raise HTTPException(status_code=503, detail="O projecto Google não tem acesso gratuito a este modelo ou o modelo não está disponível. Verifica a elegibilidade no AI Studio; não será activada facturação.")
+        logger.warning("Gemini storyboard HTTP %s: %s", exc.code, detail)
+        raise HTTPException(status_code=502, detail="O Gemini não conseguiu criar o roteiro.")
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Não foi possível contactar o Gemini.")
+    except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=502, detail="O Gemini devolveu um roteiro num formato inválido.")
 
 
 def _plan_for(user):
@@ -99,6 +160,11 @@ def configure_video_router(auth_dependency):
     _auth_dependency = auth_dependency
     router.routes.clear()
     _start_video_worker()
+
+    @router.post("/storyboard")
+    def create_storyboard(data: StoryboardRequest, user=Depends(_auth_dependency)):
+        script = _generate_storyboard(data.story_prompt.strip())
+        return {"success": True, "model": os.getenv("GEMINI_STORY_MODEL", "gemini-3.5-flash-lite"), "script": script}
 
     @router.get("/limits")
     def limits(user=Depends(_auth_dependency)):
@@ -215,6 +281,9 @@ def configure_video_router(auth_dependency):
             images = json.loads(images)
         if not images or not project.get("audio_object_key"):
             raise HTTPException(status_code=400, detail="Carregue pelo menos uma imagem e uma música antes de gerar.")
+        story_prompt = (data.story_prompt or "").strip()
+        if data.style == "story" and len(story_prompt) < 20:
+            raise HTTPException(status_code=400, detail="Na História visual, descreva a ideia da história com pelo menos 20 caracteres.")
         code, limits = _plan_for(user)
         if data.resolution == "1080p" and limits["resolution"] != "1080p":
             raise HTTPException(status_code=403, detail="A resolução 1080p está disponível no plano Premium e para administradores.")
@@ -245,8 +314,8 @@ def configure_video_router(auth_dependency):
                 if not row:
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -254,8 +323,8 @@ def configure_video_router(auth_dependency):
         else:
             with get_connection() as conn:
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -336,6 +405,8 @@ def _public_project(project):
         "has_audio": bool(project.get("audio_object_key")),
         "duration_seconds": project.get("duration_seconds"),
         "resolution": project.get("resolution"), "style": project.get("style"),
+        "story_prompt": project.get("story_prompt") or "",
+        "story_script": project.get("story_script") or {},
         "error_message": project.get("error_message"),
         "created_at": str(project.get("created_at") or ""),
         "updated_at": str(project.get("updated_at") or ""),
