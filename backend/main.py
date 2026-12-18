@@ -1660,7 +1660,7 @@ def admin_video_system_check(admin=Depends(require_admin)):
             ffmpeg and ffprobe and all(r2_present.values())
             and r2_connection["available"]
         ),
-        "note": "O diagnóstico testa o acesso ao bucket privado, mas ainda não ativa uploads ou geração para utilizadores."
+        "note": "O diagnóstico confirma os pré-requisitos do Video AI; as rotas de criação, carregamento, geração e download estão registadas nesta versão."
     }
 
 
