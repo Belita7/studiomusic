@@ -438,20 +438,26 @@ def configure_video_router(auth_dependency):
                 if not row:
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status NOT IN ('queued', 'processing', 'completed', 'deleted') RETURNING id",
+                    (data.resolution, data.style, story_prompt, json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
-                    raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+                    current = conn.execute("SELECT status FROM video_projects WHERE id = ? AND user_id = ?", (project_id, int(user["id"]))).fetchone()
+                    current_status = current["status"] if current else "não encontrado"
+                    logger.error("Video AI: falha ao colocar projecto %s na fila; estado actual=%s", project_id, current_status)
+                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}. Actualiza o histórico e tenta novamente.")
                 conn.commit()
         else:
             with get_connection() as conn:
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status NOT IN ('queued', 'processing', 'completed', 'deleted') RETURNING id",
+                    (data.resolution, data.style, story_prompt, json.dumps({**(data.story_script or {}), "_audio_segment": {"start": audio_start, "duration": selected_duration}}), json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
-                    raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+                    current = conn.execute("SELECT status FROM video_projects WHERE id = ? AND user_id = ?", (project_id, int(user["id"]))).fetchone()
+                    current_status = current["status"] if current else "não encontrado"
+                    logger.error("Video AI: falha ao colocar projecto %s na fila; estado actual=%s", project_id, current_status)
+                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}. Actualiza o histórico e tenta novamente.")
                 conn.commit()
         return {"success": True, "project_id": project_id, "status": "queued", "duration_seconds": duration}
 
