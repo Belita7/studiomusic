@@ -72,6 +72,8 @@ def render_music_video(
     resolution: str = "720p",
     style: str = "cinematic",
     voice_tracks: Iterable[tuple[int, str | Path]] | None = None,
+    audio_start_seconds: float = 0,
+    audio_duration_seconds: float | None = None,
 ) -> Path:
     """Render a simple animated image sequence with the original audio.
 
@@ -86,7 +88,12 @@ def render_music_video(
     if style not in {"cinematic", "depth3d", "promo", "story"}:
         raise VideoEngineError("Estilo de animação não suportado.")
 
-    duration = probe_duration(audio)
+    source_duration = probe_duration(audio)
+    if audio_start_seconds < 0 or audio_start_seconds >= source_duration:
+        raise VideoEngineError("O início do trecho está fora da duração da música.")
+    duration = float(audio_duration_seconds) if audio_duration_seconds is not None else source_duration - audio_start_seconds
+    if duration <= 0 or audio_start_seconds + duration > source_duration + 0.05:
+        raise VideoEngineError("O trecho seleccionado ultrapassa a duração da música.")
     width, height = (1280, 720) if resolution == "720p" else (1920, 1080)
     segment_duration = duration / len(image_paths)
     fps = 25
@@ -133,7 +140,7 @@ def render_music_video(
         filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=2[aout]")
     output.parent.mkdir(parents=True, exist_ok=True)
     command = [
-        ffmpeg_binary(), "-y", *inputs, "-i", str(audio),
+        ffmpeg_binary(), "-y", *inputs, "-ss", f"{audio_start_seconds:.4f}", "-t", f"{duration:.4f}", "-i", str(audio),
         *[arg for _, voice_path in voice_items for arg in ("-i", str(Path(voice_path).resolve()))],
         "-filter_complex", ";".join(filters),
         "-map", "[vout]", "-map", ("[aout]" if voice_items else f"{len(image_paths)}:a:0"),
