@@ -82,7 +82,7 @@ def render_music_video(
     output = Path(output_path).resolve()
     if resolution not in {"720p", "1080p"}:
         raise VideoEngineError("Resolução não suportada.")
-    if style not in {"cinematic", "depth3d"}:
+    if style not in {"cinematic", "depth3d", "promo", "story"}:
         raise VideoEngineError("Estilo de animação não suportado.")
 
     duration = probe_duration(audio)
@@ -96,11 +96,23 @@ def render_music_video(
         # Feed exactly one still frame to zoompan. At the default 25 fps,
         # using a segment-length input here multiplies the intended output.
         inputs.extend(["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(image)])
-        zoom = "min(zoom+0.0008,1.12)" if style == "cinematic" else "min(zoom+0.0012,1.18)"
+        if style == "depth3d":
+            zoom = "min(zoom+0.0012,1.18)"
+            pan_x = "iw/2-(iw/zoom/2)"
+        elif style == "promo":
+            zoom = "min(zoom+0.0005,1.08)"
+            pan_x = "iw/2-(iw/zoom/2)"
+        elif style == "story":
+            zoom = "min(zoom+0.0009,1.14)"
+            # Alternate framing direction between scenes for a visual-story rhythm.
+            pan_x = "0" if index % 2 else "iw-iw/zoom"
+        else:
+            zoom = "min(zoom+0.0008,1.12)"
+            pan_x = "iw/2-(iw/zoom/2)"
         filters.append(
             f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
             f"crop={width}:{height},zoompan=z='{zoom}':d={frames_per_image}:"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
+            f"x='{pan_x}':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
             f"setsar=1,trim=duration={segment_duration:.4f},setpts=PTS-STARTPTS[v{index}]"
         )
     concat_inputs = "".join(f"[v{i}]" for i in range(len(image_paths)))
