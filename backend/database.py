@@ -195,6 +195,7 @@ def ensure_video_ai_schema():
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS usage_month DATE")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS quota_charged BOOLEAN NOT NULL DEFAULT FALSE")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS story_prompt TEXT NOT NULL DEFAULT ''")
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS story_script JSONB NOT NULL DEFAULT '{}'::jsonb")
         # Expand the legacy style constraint so newly added Video AI modes can be saved.
         connection.execute("ALTER TABLE video_projects DROP CONSTRAINT IF EXISTS video_projects_style_check")
         connection.execute("""
