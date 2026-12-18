@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111116">
+  <title>Video AI · StudioMusic.AI</title>
+  <link rel="icon" href="studiomusic-icon.svg">
+  <link rel="stylesheet" href="video-ai.css">
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+</head>
+<body>
+  <header class="va-header">
+    <a class="va-brand" href="index.html"><img src="studiomusic-icon.svg" alt=""><span>StudioMusic<strong>.AI</strong></span></a>
+    <nav><a href="index.html">Estúdio musical</a><a href="music-hub.html">Africa Music</a></nav>
+  </header>
+  <main class="va-shell">
+    <section class="va-hero">
+      <div><span class="va-eyebrow">STUDIOMUSIC CREATIVE STUDIO</span><h1>Transforma a tua música em vídeo</h1><p>Carrega as tuas fotografias e a tua música original. O Video AI cria um vídeo MP4 sincronizado com o teu áudio.</p></div>
+      <div class="va-hero-icon"><span class="material-icons">movie_creation</span></div>
+    </section>
+    <section class="va-grid">
+      <div class="va-panel">
+        <div class="va-panel-title"><span>01</span><div><h2>Novo projecto</h2><p>Prepara os elementos do teu vídeo.</p></div></div>
+        <label for="projectTitle">Nome do projecto</label>
+        <input id="projectTitle" maxlength="120" value="O meu vídeo musical" placeholder="Ex.: Novo videoclip">
+        <label for="imageFiles">Fotografias <small>Até 30 imagens · JPG, PNG ou WebP · 12 MB cada</small></label>
+        <input id="imageFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        <div id="imagePreview" class="va-preview"><span class="material-icons">add_photo_alternate</span><span>Escolhe as fotografias do teu videoclip</span></div>
+        <label for="audioFile">Música original <small>MP3, WAV, M4A, AAC ou OGG · máximo 30 MB</small></label>
+        <input id="audioFile" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*">
+        <div id="audioName" class="va-file-note">Nenhuma música seleccionada.</div>
+        <div class="va-options">
+          <div><label for="videoStyle">Estilo visual</label><select id="videoStyle"><option value="cinematic">Cinematográfico</option><option value="depth3d">Movimento com profundidade</option></select></div>
+          <div><label for="videoResolution">Resolução</label><select id="videoResolution"><option value="720p">HD · 720p</option><option value="1080p">Full HD · 1080p</option></select></div>
+        </div>
+        <p class="va-note">O áudio original será mantido no vídeo. A disponibilidade de duração e resolução depende do teu plano.</p>
+        <button id="createVideo" class="va-primary"><span class="material-icons">auto_awesome</span> Criar vídeo</button>
+        <div id="formMessage" class="va-message" role="status"></div>
+      </div>
+      <aside class="va-side">
+        <div class="va-panel va-plan"><h3>O teu plano</h3><div id="planName" class="va-plan-name">A carregar...</div><div class="va-stat"><span>Vídeos disponíveis</span><strong id="videosRemaining">—</strong></div><div class="va-stat"><span>Duração máxima</span><strong id="durationLimit">—</strong></div><div class="va-stat"><span>Resolução máxima</span><strong id="resolutionLimit">—</strong></div><div class="va-stat"><span>Armazenamento</span><strong id="storageState">—</strong></div></div>
+        <div class="va-panel va-retention"><span class="material-icons">schedule</span><div><strong>Armazenamento temporário</strong><p>Os teus ficheiros são guardados de forma privada e eliminados automaticamente após o prazo do teu plano.</p><p id="retentionInfo">A consultar prazo...</p></div></div>
+      </aside>
+    </section>
+    <section class="va-panel va-history">
+      <div class="va-history-head"><div><h2>Os meus vídeos</h2><p>Consulta o estado, reproduz ou elimina os teus projectos.</p></div><button id="refreshHistory" class="va-secondary"><span class="material-icons">refresh</span> Actualizar</button></div>
+      <div id="historyList" class="va-history-list"><p class="va-muted">A carregar histórico...</p></div>
+    </section>
+  </main>
+  <script src="video-ai.js"></script>
+</body>
+</html>
