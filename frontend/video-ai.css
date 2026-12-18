@@ -17,3 +17,13 @@
 .va-scene-preview-card p{font-size:11px;line-height:1.4;color:#d0d0da;margin:4px 0;overflow-wrap:anywhere}
 .va-scene-preview-card small{display:block;font-size:10px;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:520px){.va-scene-preview-grid{grid-template-columns:1fr}.va-scene-preview-card img{width:96px;height:82px}}
+
+.va-scene-script-editor{margin:16px 0;padding:14px;border:1px solid #41414d;border-radius:11px;background:#15151c}
+.va-scene-editor-heading{display:block;color:#ffbd82;font-size:13px;margin-bottom:5px}
+.va-scene-editor-help{font-size:11px;line-height:1.5;color:var(--muted);margin:0 0 12px}
+.va-scene-editor-card{padding:12px 0;border-top:1px solid #353541}
+.va-scene-editor-card h4{font-size:12px;margin:0 0 8px;color:#fff}
+.va-scene-editor-field{display:block!important;margin:10px 0!important}
+.va-scene-editor-field>span{display:block;font-size:11px;color:#d8d8e2;margin-bottom:5px}
+.va-scene-editor-field textarea{display:block;width:100%;resize:vertical;min-height:54px;padding:9px;background:#101017;border:1px solid #41414d;border-radius:8px;color:#f7f7fa;font:inherit;font-size:12px;line-height:1.45}
+.va-scene-editor-field textarea:focus{outline:1px solid var(--orange);border-color:var(--orange)}
