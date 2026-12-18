@@ -17,7 +17,7 @@ from database import get_connection, get_user_subscription, get_plan_by_code
 from video_engine import render_music_video, probe_duration, VideoEngineError
 from video_storage import (
     upload_stream, upload_file, download_file, create_download_url,
-    delete_object, VideoStorageError,
+    delete_object, is_configured, VideoStorageError,
 )
 
 logger = logging.getLogger("studiomusic.video")
@@ -103,7 +103,7 @@ def configure_video_router(auth_dependency):
                 "videos": None if limits["videos"] is None else max(0, limits["videos"] - used["videos_used"]),
                 "seconds": None if limits["seconds"] is None else max(0, limits["seconds"] - used["seconds_used"]),
             },
-            "storage_configured": True,
+            "storage_configured": is_configured(),
         }
 
     @router.post("/projects")
@@ -152,7 +152,7 @@ def configure_video_router(auth_dependency):
         keys.append(key)
         with get_connection() as conn:
             conn.execute(
-                "UPDATE video_projects SET image_object_keys = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                "UPDATE video_projects SET image_object_keys = ?::jsonb, updated_at = NOW() WHERE id = ? AND user_id = ?",
                 (json.dumps(keys), project_id, int(user["id"])),
             )
             conn.commit()
@@ -195,6 +195,8 @@ def configure_video_router(auth_dependency):
     @router.post("/projects/{project_id}/generate", status_code=202)
     def generate(project_id: int, data: GenerateRequest, background: BackgroundTasks, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
+        if project.get("status") in {"queued", "processing", "completed"}:
+            raise HTTPException(status_code=409, detail="Este projecto já está em processamento ou concluído.")
         images = project.get("image_object_keys") or []
         if isinstance(images, str):
             images = json.loads(images)
