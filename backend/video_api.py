@@ -23,6 +23,8 @@ from video_storage import (
 logger = logging.getLogger("studiomusic.video")
 router = APIRouter(prefix="/api/video", tags=["Video AI"])
 
+RETENTION_DAYS = {"free": 3, "starter": 7, "basic": 15, "premium": 30, "admin": 90}
+
 PLAN_LIMITS = {
     "free": {"videos": 2, "seconds": 30, "max_duration": 30, "resolution": "720p"},
     "starter": {"videos": 4, "seconds": 60, "max_duration": 60, "resolution": "720p"},
@@ -108,12 +110,15 @@ def configure_video_router(auth_dependency):
 
     @router.post("/projects")
     def create_project(data: ProjectCreate, user=Depends(_auth_dependency)):
-        project_id = str(uuid.uuid4())
+        plan_code, _ = _plan_for(user)
+        retention_days = RETENTION_DAYS.get(plan_code, 3)
         with get_connection() as conn:
             row = conn.execute(
-                """INSERT INTO video_projects (user_id, title, status)
-                   VALUES (?, ?, 'draft') RETURNING id""",
-                (int(user["id"]), data.title.strip()),
+                """INSERT INTO video_projects
+                   (user_id, title, status, retention_days, expires_at)
+                   VALUES (?, ?, 'draft', ?, NOW() + (? * INTERVAL '1 day'))
+                   RETURNING id""",
+                (int(user["id"]), data.title.strip(), retention_days, retention_days),
             ).fetchone()
             conn.commit()
         return {"success": True, "project_id": int(row["id"]), "status": "draft"}
@@ -264,7 +269,9 @@ def configure_video_router(auth_dependency):
     @router.get("/projects/{project_id}/download")
     def download(project_id: int, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
-        if project["status"] != "completed" or not project.get("output_object_key"):
+        if project.get("files_deleted_at") or not project.get("output_object_key"):
+            raise HTTPException(status_code=410, detail="Os ficheiros deste projecto expiraram e foram eliminados.")
+        if project["status"] != "completed":
             raise HTTPException(status_code=409, detail="O vídeo ainda não está disponível.")
         try:
             url = create_download_url(project["output_object_key"], 900)
@@ -281,7 +288,12 @@ def configure_video_router(auth_dependency):
         keys += [project.get("audio_object_key"), project.get("output_object_key")]
         with get_connection() as conn:
             conn.execute(
-                "UPDATE video_projects SET status = 'deleted', updated_at = NOW() WHERE id = ? AND user_id = ?",
+                """UPDATE video_projects
+                   SET status = 'deleted', image_object_keys = '[]'::jsonb,
+                       audio_object_key = NULL, output_object_key = NULL,
+                       files_deleted_at = COALESCE(files_deleted_at, NOW()),
+                       updated_at = NOW()
+                   WHERE id = ? AND user_id = ?""",
                 (project_id, int(user["id"])),
             )
             conn.commit()
@@ -310,7 +322,10 @@ def _public_project(project):
         "error_message": project.get("error_message"),
         "created_at": str(project.get("created_at") or ""),
         "updated_at": str(project.get("updated_at") or ""),
-        "ready_to_download": project.get("status") == "completed" and bool(project.get("output_object_key")),
+        "expires_at": str(project.get("expires_at") or ""),
+        "retention_days": project.get("retention_days"),
+        "files_expired": bool(project.get("files_deleted_at")),
+        "ready_to_download": project.get("status") == "completed" and bool(project.get("output_object_key")) and not bool(project.get("files_deleted_at")),
     }
 
 
