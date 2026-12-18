@@ -596,6 +596,10 @@ def _job_arguments(job):
     scene_voice_keys = job.get("scene_voice_keys") or {}
     if isinstance(scene_voice_keys, str):
         scene_voice_keys = json.loads(scene_voice_keys)
+    story_script = job.get("story_script") or {}
+    if isinstance(story_script, str):
+        story_script = json.loads(story_script)
+    audio_segment = story_script.get("_audio_segment", {}) if isinstance(story_script, dict) else {}
     usage_month = job.get("usage_month")
     month = (
         usage_month.isoformat()
@@ -606,7 +610,7 @@ def _job_arguments(job):
         int(job["id"]), int(job["user_id"]), images, scene_image_indices, scene_voice_keys,
         job["audio_object_key"], job["resolution"], job["style"],
         int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
-        month, (job.get("story_script") or {}).get("_audio_segment", {}) if isinstance(job.get("story_script"), dict) else {},
+        month, audio_segment,
     )
 
 
