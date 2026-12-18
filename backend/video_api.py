@@ -1,0 +1,357 @@
+"""Authenticated Video AI API: private uploads, quotas, rendering and downloads."""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import mimetypes
+import tempfile
+import uuid
+from datetime import date, datetime
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
+from database import get_connection, get_user_subscription, get_plan_by_code
+from video_engine import render_music_video, probe_duration, VideoEngineError
+from video_storage import (
+    upload_stream, upload_file, download_file, create_download_url,
+    delete_object, VideoStorageError,
+)
+
+logger = logging.getLogger("studiomusic.video")
+router = APIRouter(prefix="/api/video", tags=["Video AI"])
+
+PLAN_LIMITS = {
+    "free": {"videos": 2, "seconds": 30, "max_duration": 30, "resolution": "720p"},
+    "starter": {"videos": 4, "seconds": 60, "max_duration": 60, "resolution": "720p"},
+    "basic": {"videos": 8, "seconds": 120, "max_duration": 120, "resolution": "720p"},
+    "premium": {"videos": 16, "seconds": 180, "max_duration": 180, "resolution": "1080p"},
+}
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_AUDIO_BYTES = 30 * 1024 * 1024
+IMAGE_TYPES = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+}
+AUDIO_TYPES = {
+    "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wav": ".wav",
+    "audio/x-wav": ".wav", "audio/mp4": ".m4a", "audio/aac": ".aac",
+    "audio/ogg": ".ogg", "application/ogg": ".ogg",
+}
+
+
+class ProjectCreate(BaseModel):
+    title: str = Field(default="Novo vídeo", min_length=1, max_length=120)
+
+
+class GenerateRequest(BaseModel):
+    resolution: str = Field(default="720p", pattern="^(720p|1080p)$")
+    style: str = Field(default="cinematic", pattern="^(cinematic|depth3d)$")
+
+
+def _plan_for(user):
+    if bool(user.get("is_admin", 0)):
+        return "admin", {"videos": None, "seconds": None, "max_duration": 300, "resolution": "1080p"}
+    subscription = get_user_subscription(int(user["id"]))
+    code = str((subscription or {}).get("plan_code") or "free").strip().lower()
+    if code not in PLAN_LIMITS:
+        code = "free"
+    return code, PLAN_LIMITS[code]
+
+
+def _owned_project(user_id: int, project_id: int):
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM video_projects WHERE id = ? AND user_id = ? AND status <> 'deleted'",
+            (project_id, user_id),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Projecto de vídeo não encontrado.")
+    return dict(row)
+
+
+def _usage(user_id: int):
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT videos_used, seconds_used FROM video_monthly_usage WHERE user_id = ? AND usage_month = ?",
+            (user_id, date.today().replace(day=1).isoformat()),
+        ).fetchone()
+    return dict(row) if row else {"videos_used": 0, "seconds_used": 0}
+
+
+@router.get("/limits")
+def video_limits(user=Depends(lambda: None)):
+    # Replaced by configure_video_router() with the application's real auth dependency.
+    raise HTTPException(status_code=500, detail="Autenticação do Video AI não configurada.")
+
+
+def configure_video_router(auth_dependency):
+    """Bind the application's established JWT dependency without duplicating auth logic."""
+    global _auth_dependency
+    _auth_dependency = auth_dependency
+    router.routes.clear()
+
+    @router.get("/limits")
+    def limits(user=Depends(_auth_dependency)):
+        code, limits = _plan_for(user)
+        used = _usage(int(user["id"]))
+        return {
+            "success": True, "plan": code, "limits": limits,
+            "usage": used,
+            "remaining": {
+                "videos": None if limits["videos"] is None else max(0, limits["videos"] - used["videos_used"]),
+                "seconds": None if limits["seconds"] is None else max(0, limits["seconds"] - used["seconds_used"]),
+            },
+            "storage_configured": True,
+        }
+
+    @router.post("/projects")
+    def create_project(data: ProjectCreate, user=Depends(_auth_dependency)):
+        project_id = str(uuid.uuid4())
+        with get_connection() as conn:
+            row = conn.execute(
+                """INSERT INTO video_projects (user_id, title, status)
+                   VALUES (?, ?, 'draft') RETURNING id""",
+                (int(user["id"]), data.title.strip()),
+            ).fetchone()
+            conn.commit()
+        return {"success": True, "project_id": int(row["id"]), "status": "draft"}
+
+    @router.post("/projects/{project_id}/images")
+    async def upload_image(project_id: int, file: UploadFile = File(...), user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        if project["status"] in {"queued", "processing", "completed"}:
+            raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+        mime = (file.content_type or "").lower()
+        suffix = IMAGE_TYPES.get(mime)
+        if not suffix:
+            suffix = Path(file.filename or "").suffix.lower()
+            if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
+                raise HTTPException(status_code=415, detail="Formato de imagem não suportado.")
+            suffix = ".jpg" if suffix == ".jpeg" else suffix
+        data = await file.read(MAX_IMAGE_BYTES + 1)
+        await file.close()
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Cada imagem deve ter no máximo 12 MB.")
+        with get_connection() as conn:
+            current = conn.execute(
+                "SELECT image_object_keys FROM video_projects WHERE id = ? AND user_id = ?",
+                (project_id, int(user["id"])),
+            ).fetchone()
+        keys = current["image_object_keys"] or []
+        if isinstance(keys, str):
+            keys = json.loads(keys)
+        if len(keys) >= 30:
+            raise HTTPException(status_code=400, detail="O limite é de 30 imagens por vídeo.")
+        key = f"users/{int(user['id'])}/video/{project_id}/images/{uuid.uuid4().hex}{suffix}"
+        try:
+            upload_stream(io.BytesIO(data), key, mime or mimetypes.guess_type("image"+suffix)[0] or "application/octet-stream")
+        except VideoStorageError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        keys.append(key)
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE video_projects SET image_object_keys = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                (json.dumps(keys), project_id, int(user["id"])),
+            )
+            conn.commit()
+        return {"success": True, "image_count": len(keys)}
+
+    @router.post("/projects/{project_id}/audio")
+    async def upload_audio(project_id: int, file: UploadFile = File(...), user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        if project["status"] in {"queued", "processing", "completed"}:
+            raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+        mime = (file.content_type or "").lower()
+        suffix = AUDIO_TYPES.get(mime)
+        if not suffix:
+            suffix = Path(file.filename or "").suffix.lower()
+            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg"}:
+                raise HTTPException(status_code=415, detail="Formato de áudio não suportado.")
+        data = await file.read(MAX_AUDIO_BYTES + 1)
+        await file.close()
+        if not data or len(data) > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="A música deve ter no máximo 30 MB.")
+        key = f"users/{int(user['id'])}/video/{project_id}/audio/{uuid.uuid4().hex}{suffix}"
+        try:
+            upload_stream(io.BytesIO(data), key, mime or mimetypes.guess_type("audio"+suffix)[0] or "application/octet-stream")
+        except VideoStorageError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        old_key = project.get("audio_object_key")
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE video_projects SET audio_object_key = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                (key, project_id, int(user["id"])),
+            )
+            conn.commit()
+        if old_key:
+            try:
+                delete_object(old_key)
+            except Exception:
+                logger.warning("Não foi possível remover o áudio antigo do projecto %s", project_id)
+        return {"success": True, "audio_uploaded": True}
+
+    @router.post("/projects/{project_id}/generate", status_code=202)
+    def generate(project_id: int, data: GenerateRequest, background: BackgroundTasks, user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        images = project.get("image_object_keys") or []
+        if isinstance(images, str):
+            images = json.loads(images)
+        if not images or not project.get("audio_object_key"):
+            raise HTTPException(status_code=400, detail="Carregue pelo menos uma imagem e uma música antes de gerar.")
+        code, limits = _plan_for(user)
+        if data.resolution == "1080p" and limits["resolution"] != "1080p":
+            raise HTTPException(status_code=403, detail="A resolução 1080p está disponível no plano Premium e para administradores.")
+        try:
+            with tempfile.TemporaryDirectory(prefix="studiomusic-video-check-") as tmp:
+                audio_check = Path(tmp) / ("audio" + Path(project["audio_object_key"]).suffix)
+                download_file(project["audio_object_key"], audio_check)
+                duration = int(round(probe_duration(audio_check)))
+        except (VideoEngineError, VideoStorageError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        if duration > limits["max_duration"]:
+            raise HTTPException(status_code=403, detail=f"O teu plano permite vídeos até {limits['max_duration']} segundos.")
+        month = date.today().replace(day=1).isoformat()
+        if limits["videos"] is not None:
+            with get_connection() as conn:
+                row = conn.execute(
+                    """INSERT INTO video_monthly_usage (user_id, usage_month, videos_used, seconds_used)
+                       VALUES (?, ?, 1, ?)
+                       ON CONFLICT (user_id, usage_month) DO UPDATE
+                       SET videos_used = video_monthly_usage.videos_used + 1,
+                           seconds_used = video_monthly_usage.seconds_used + EXCLUDED.seconds_used,
+                           updated_at = NOW()
+                       WHERE video_monthly_usage.videos_used < ?
+                         AND video_monthly_usage.seconds_used + EXCLUDED.seconds_used <= ?
+                       RETURNING videos_used""",
+                    (int(user["id"]), month, duration, limits["videos"], limits["seconds"]),
+                ).fetchone()
+                if not row:
+                    raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
+                conn.execute(
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                    (data.resolution, data.style, duration, project_id, int(user["id"])),
+                )
+                conn.commit()
+        else:
+            with get_connection() as conn:
+                conn.execute(
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                    (data.resolution, data.style, duration, project_id, int(user["id"])),
+                )
+                conn.commit()
+        background.add_task(_render_job, project_id, int(user["id"]), images, project["audio_object_key"], data.resolution, data.style, duration, limits["videos"] is not None, month)
+        return {"success": True, "project_id": project_id, "status": "queued", "duration_seconds": duration}
+
+    @router.get("/projects/{project_id}/status")
+    def status(project_id: int, user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        return {"success": True, "project": _public_project(project)}
+
+    @router.get("/history")
+    def history(limit: int = 30, user=Depends(_auth_dependency)):
+        limit = max(1, min(limit, 100))
+        with get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM video_projects WHERE user_id = ? AND status <> 'deleted' ORDER BY created_at DESC, id DESC LIMIT ?",
+                (int(user["id"]), limit),
+            ).fetchall()
+        return {"success": True, "projects": [_public_project(dict(row)) for row in rows]}
+
+    @router.get("/projects/{project_id}/download")
+    def download(project_id: int, user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        if project["status"] != "completed" or not project.get("output_object_key"):
+            raise HTTPException(status_code=409, detail="O vídeo ainda não está disponível.")
+        try:
+            url = create_download_url(project["output_object_key"], 900)
+        except VideoStorageError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        return {"success": True, "download_url": url, "expires_in": 900}
+
+    @router.delete("/projects/{project_id}")
+    def delete_project(project_id: int, user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        keys = list(project.get("image_object_keys") or [])
+        if isinstance(keys, str):
+            keys = json.loads(keys)
+        keys += [project.get("audio_object_key"), project.get("output_object_key")]
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE video_projects SET status = 'deleted', updated_at = NOW() WHERE id = ? AND user_id = ?",
+                (project_id, int(user["id"])),
+            )
+            conn.commit()
+        for key in keys:
+            if key:
+                try:
+                    delete_object(key)
+                except Exception:
+                    logger.warning("Falha ao remover objecto do projecto %s", project_id)
+        return {"success": True, "deleted": True}
+
+
+def _public_project(project):
+    keys = project.get("image_object_keys") or []
+    if isinstance(keys, str):
+        try:
+            keys = json.loads(keys)
+        except Exception:
+            keys = []
+    return {
+        "id": int(project["id"]), "title": project.get("title"),
+        "status": project.get("status"), "image_count": len(keys),
+        "has_audio": bool(project.get("audio_object_key")),
+        "duration_seconds": project.get("duration_seconds"),
+        "resolution": project.get("resolution"), "style": project.get("style"),
+        "error_message": project.get("error_message"),
+        "created_at": str(project.get("created_at") or ""),
+        "updated_at": str(project.get("updated_at") or ""),
+        "ready_to_download": project.get("status") == "completed" and bool(project.get("output_object_key")),
+    }
+
+
+def _render_job(project_id, user_id, image_keys, audio_key, resolution, style, duration, charged, month):
+    """Render in a temporary directory; persist only private R2 object keys."""
+    try:
+        with get_connection() as conn:
+            conn.execute("UPDATE video_projects SET status = 'processing', updated_at = NOW() WHERE id = ? AND user_id = ?", (project_id, user_id))
+            conn.commit()
+        with tempfile.TemporaryDirectory(prefix=f"studiomusic-video-{project_id}-") as tmp:
+            root = Path(tmp)
+            local_images = []
+            for index, key in enumerate(image_keys):
+                path = root / f"image-{index:02d}{Path(key).suffix.lower()}"
+                download_file(key, path)
+                local_images.append(path)
+            audio_path = root / f"audio{Path(audio_key).suffix.lower()}"
+            output_path = root / "video.mp4"
+            download_file(audio_key, audio_path)
+            render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style)
+            output_key = f"users/{user_id}/video/{project_id}/output/{uuid.uuid4().hex}.mp4"
+            upload_file(output_path, output_key, "video/mp4")
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE video_projects SET status = 'completed', output_object_key = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                (output_key, project_id, user_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        logger.exception("Falha na geração do vídeo %s", project_id)
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE video_projects SET status = 'failed', error_message = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                (str(exc)[:500], project_id, user_id),
+            )
+            conn.commit()
+        if charged:
+            with get_connection() as conn:
+                conn.execute(
+                    """UPDATE video_monthly_usage
+                       SET videos_used = GREATEST(0, videos_used - 1),
+                           seconds_used = GREATEST(0, seconds_used - ?), updated_at = NOW()
+                       WHERE user_id = ? AND usage_month = ?""",
+                    (duration, user_id, month),
+                )
+                conn.commit()
