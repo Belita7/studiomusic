@@ -195,7 +195,7 @@ def ensure_video_ai_schema():
         connection.execute("""
             UPDATE video_projects
             SET expires_at = created_at + (retention_days * INTERVAL '1 day')
-            WHERE expires_at IS NULL
+            WHERE expires_at IS NULL AND status = 'completed'
         """)
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_video_projects_expiry
