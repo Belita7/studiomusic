@@ -355,47 +355,61 @@ def _start_video_worker():
         _worker_started = True
 
 
+def _claim_next_video_job():
+    """Recover stale leases and atomically claim one queued job."""
+    with get_connection() as conn:
+        # A render is capped at five minutes of audio; 30 minutes gives
+        # slow Render instances room while recovering jobs after crashes.
+        conn.execute(
+            """UPDATE video_projects
+               SET status = 'queued', updated_at = NOW()
+               WHERE status = 'processing'
+                 AND updated_at < NOW() - INTERVAL '30 minutes'"""
+        )
+        row = conn.execute(
+            """WITH candidate AS (
+                   SELECT id FROM video_projects
+                   WHERE status = 'queued'
+                   ORDER BY created_at ASC, id ASC
+                   FOR UPDATE SKIP LOCKED
+                   LIMIT 1
+               )
+               UPDATE video_projects AS project
+               SET status = 'processing', updated_at = NOW()
+               FROM candidate
+               WHERE project.id = candidate.id
+               RETURNING project.*"""
+        ).fetchone()
+        conn.commit()
+    return dict(row) if row else None
+
+
+def _job_arguments(job):
+    """Normalize a PostgreSQL row into the stable renderer argument tuple."""
+    images = job.get("image_object_keys") or []
+    if isinstance(images, str):
+        images = json.loads(images)
+    usage_month = job.get("usage_month")
+    month = (
+        usage_month.isoformat()
+        if hasattr(usage_month, "isoformat")
+        else str(usage_month or date.today().replace(day=1))
+    )
+    return (
+        int(job["id"]), int(job["user_id"]), images,
+        job["audio_object_key"], job["resolution"], job["style"],
+        int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
+        month,
+    )
+
+
 def _video_worker_loop():
     """Claim durable jobs with SKIP LOCKED and recover abandoned leases."""
     while True:
         try:
-            with get_connection() as conn:
-                # A render is capped at five minutes of audio; 30 minutes gives
-                # slow Render instances room while recovering jobs after crashes.
-                conn.execute(
-                    """UPDATE video_projects
-                       SET status = 'queued', updated_at = NOW()
-                       WHERE status = 'processing'
-                         AND updated_at < NOW() - INTERVAL '30 minutes'"""
-                )
-                row = conn.execute(
-                    """WITH candidate AS (
-                           SELECT id FROM video_projects
-                           WHERE status = 'queued'
-                           ORDER BY created_at ASC, id ASC
-                           FOR UPDATE SKIP LOCKED
-                           LIMIT 1
-                       )
-                       UPDATE video_projects AS project
-                       SET status = 'processing', updated_at = NOW()
-                       FROM candidate
-                       WHERE project.id = candidate.id
-                       RETURNING project.*"""
-                ).fetchone()
-                conn.commit()
-            if row:
-                job = dict(row)
-                images = job.get("image_object_keys") or []
-                if isinstance(images, str):
-                    images = json.loads(images)
-                usage_month = job.get("usage_month")
-                month = usage_month.isoformat() if hasattr(usage_month, "isoformat") else str(usage_month or date.today().replace(day=1))
-                _render_job(
-                    int(job["id"]), int(job["user_id"]), images,
-                    job["audio_object_key"], job["resolution"], job["style"],
-                    int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
-                    month,
-                )
+            job = _claim_next_video_job()
+            if job:
+                _render_job(*_job_arguments(job))
             else:
                 time.sleep(5)
         except Exception:
