@@ -237,17 +237,21 @@ def configure_video_router(auth_dependency):
                 ).fetchone()
                 if not row:
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
-                conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                updated = conn.execute(
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
                     (data.resolution, data.style, duration, project_id, int(user["id"])),
-                )
+                ).fetchone()
+                if not updated:
+                    raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
                 conn.commit()
         else:
             with get_connection() as conn:
-                conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                updated = conn.execute(
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, duration_seconds = ?, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
                     (data.resolution, data.style, duration, project_id, int(user["id"])),
-                )
+                ).fetchone()
+                if not updated:
+                    raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
                 conn.commit()
         background.add_task(_render_job, project_id, int(user["id"]), images, project["audio_object_key"], data.resolution, data.style, duration, limits["videos"] is not None, month)
         return {"success": True, "project_id": project_id, "status": "queued", "duration_seconds": duration}
@@ -284,6 +288,8 @@ def configure_video_router(auth_dependency):
     @router.delete("/projects/{project_id}")
     def delete_project(project_id: int, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
+        if project.get("status") in {"queued", "processing"}:
+            raise HTTPException(status_code=409, detail="Não é possível apagar um vídeo enquanto está a ser gerado.")
         keys = list(project.get("image_object_keys") or [])
         if isinstance(keys, str):
             keys = json.loads(keys)
