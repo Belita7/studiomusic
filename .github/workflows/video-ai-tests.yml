@@ -4,14 +4,32 @@ on:
   pull_request:
     paths:
       - "backend/video_engine.py"
+      - "backend/video_api.py"
+      - "backend/video_storage.py"
+      - "backend/video_cleanup.py"
+      - "backend/database.py"
+      - "backend/main.py"
+      - "backend/requirements.txt"
+      - "backend/apt.txt"
       - "backend/tests/**"
+      - "backend/VIDEO_AI_*.md"
+      - "frontend/video-ai.*"
       - ".github/workflows/video-ai-tests.yml"
   push:
     branches:
       - feature/studiomusic-video-ai
     paths:
       - "backend/video_engine.py"
+      - "backend/video_api.py"
+      - "backend/video_storage.py"
+      - "backend/video_cleanup.py"
+      - "backend/database.py"
+      - "backend/main.py"
+      - "backend/requirements.txt"
+      - "backend/apt.txt"
       - "backend/tests/**"
+      - "backend/VIDEO_AI_*.md"
+      - "frontend/video-ai.*"
       - ".github/workflows/video-ai-tests.yml"
 
 jobs:
