@@ -83,10 +83,14 @@ def _generate_storyboard(prompt: str):
     instruction = (
         "Cria um roteiro audiovisual em português para um videoclip musical. "
         "Devolve APENAS JSON válido com as chaves title, logline, characters e scenes. "
-        "characters é uma lista de objectos com name, description e role. "
-        "scenes é uma lista de 4 a 8 objectos com number, setting, visual_action, narration e dialogue. "
-        "Usa narração e diálogos curtos, coerência narrativa e cenas filmáveis com fotografias/imagens. "
-        "Não inventes que foram criadas imagens ou personagens reais. Ideia: " + prompt
+        "characters é uma lista de objectos com name, description, role e appearance (traços visuais fixos). "
+        "scenes é uma lista de 4 a 8 objectos com number, setting, visual_action, narration, dialogue, "
+        "image_prompt e camera_direction. image_prompt deve ser uma descrição visual completa e autónoma "
+        "para criar uma imagem estática da cena, incluindo personagens, roupa, ambiente, iluminação, "
+        "composição e estilo cinematográfico. Mantém rigorosamente a aparência dos personagens entre cenas. "
+        "camera_direction descreve o enquadramento. "
+        "Usa narração e diálogos curtos, coerência narrativa e cenas filmáveis. "
+        "Não inventes que foram criadas imagens ou personagens reais; estás apenas a escrever prompts visuais. Ideia: " + prompt
     )
     body = json.dumps({
         "contents": [{"parts": [{"text": instruction}]}],
