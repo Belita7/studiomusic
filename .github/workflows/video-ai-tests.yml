@@ -1,0 +1,31 @@
+name: Video AI tests
+
+on:
+  pull_request:
+    paths:
+      - "backend/video_engine.py"
+      - "backend/tests/**"
+      - ".github/workflows/video-ai-tests.yml"
+  push:
+    branches:
+      - feature/studiomusic-video-ai
+    paths:
+      - "backend/video_engine.py"
+      - "backend/tests/**"
+      - ".github/workflows/video-ai-tests.yml"
+
+jobs:
+  video-engine:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run offline video engine tests
+        run: python -m unittest discover -s tests -v
