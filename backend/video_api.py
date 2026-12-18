@@ -60,6 +60,7 @@ class GenerateRequest(BaseModel):
     style: str = Field(default="cinematic", pattern="^(cinematic|depth3d|promo|story)$")
     story_prompt: str = Field(default="", max_length=1200)
     story_script: dict | None = None
+    scene_image_indices: list[int] | None = None
 
 
 class StoryboardRequest(BaseModel):
@@ -288,6 +289,14 @@ def configure_video_router(auth_dependency):
         story_prompt = (data.story_prompt or "").strip()
         if data.style == "story" and len(story_prompt) < 20:
             raise HTTPException(status_code=400, detail="Na História visual, descreva a ideia da história com pelo menos 20 caracteres.")
+        scene_image_indices = []
+        if data.style == "story":
+            scenes = (data.story_script or {}).get("scenes") or []
+            if not scenes:
+                raise HTTPException(status_code=400, detail="O roteiro não contém cenas válidas.")
+            scene_image_indices = data.scene_image_indices or [i % len(images) for i in range(len(scenes))]
+            if len(scene_image_indices) != len(scenes) or any(type(i) is not int or i < 0 or i >= len(images) for i in scene_image_indices):
+                raise HTTPException(status_code=400, detail="Associa uma fotografia válida a cada cena do roteiro.")
         code, limits = _plan_for(user)
         if data.resolution == "1080p" and limits["resolution"] != "1080p":
             raise HTTPException(status_code=403, detail="A resolução 1080p está disponível no plano Premium e para administradores.")
@@ -318,8 +327,8 @@ def configure_video_router(auth_dependency):
                 if not row:
                     raise HTTPException(status_code=429, detail="Atingiste o limite mensal de vídeos do teu plano.")
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = TRUE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -327,7 +336,7 @@ def configure_video_router(auth_dependency):
         else:
             with get_connection() as conn:
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
                     (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
