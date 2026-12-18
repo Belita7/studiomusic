@@ -323,8 +323,8 @@ def configure_video_router(auth_dependency):
         else:
             with get_connection() as conn:
                 updated = conn.execute(
-                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", duration, month, project_id, int(user["id"])),
+                    "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
@@ -406,6 +406,7 @@ def _public_project(project):
         "duration_seconds": project.get("duration_seconds"),
         "resolution": project.get("resolution"), "style": project.get("style"),
         "story_prompt": project.get("story_prompt") or "",
+        "story_script": project.get("story_script") or {},
         "error_message": project.get("error_message"),
         "created_at": str(project.get("created_at") or ""),
         "updated_at": str(project.get("updated_at") or ""),
