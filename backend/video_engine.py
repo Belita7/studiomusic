@@ -71,6 +71,7 @@ def render_music_video(
     *,
     resolution: str = "720p",
     style: str = "cinematic",
+    voice_tracks: Iterable[tuple[int, str | Path]] | None = None,
 ) -> Path:
     """Render a simple animated image sequence with the original audio.
 
@@ -117,11 +118,25 @@ def render_music_video(
         )
     concat_inputs = "".join(f"[v{i}]" for i in range(len(image_paths)))
     filters.append(f"{concat_inputs}concat=n={len(image_paths)}:v=1:a=0,format=yuv420p[vout]")
+    voice_items = list(voice_tracks or [])
+    if voice_items:
+        audio_labels = ["[music]"]
+        filters.append(f"[{len(image_paths)}:a]volume=0.38[music]")
+        for offset, (scene_index, voice_path) in enumerate(voice_items, start=1):
+            if type(scene_index) is not int or scene_index < 0 or scene_index >= len(image_paths): raise VideoEngineError("Uma gravação de voz está associada a uma cena inválida.")
+            voice_path = Path(voice_path).resolve()
+            if not voice_path.is_file() or voice_path.suffix.lower() not in ALLOWED_AUDIO_SUFFIXES: raise VideoEngineError("Uma gravação de voz não é válida.")
+            delay_ms = round(scene_index * segment_duration * 1000)
+            label = f"voice{offset}"
+            filters.append(f"[{len(image_paths)+offset}:a]adelay={delay_ms}|{delay_ms},volume=1.0[{label}]")
+            audio_labels.append(f"[{label}]")
+        filters.append("".join(audio_labels) + f"amix=inputs={len(audio_labels)}:duration=first:dropout_transition=2[aout]")
     output.parent.mkdir(parents=True, exist_ok=True)
     command = [
         ffmpeg_binary(), "-y", *inputs, "-i", str(audio),
+        *[arg for _, voice_path in voice_items for arg in ("-i", str(Path(voice_path).resolve()))],
         "-filter_complex", ";".join(filters),
-        "-map", "[vout]", "-map", f"{len(image_paths)}:a:0",
+        "-map", "[vout]", "-map", ("[aout]" if voice_items else f"{len(image_paths)}:a:0"),
         "-t", f"{duration:.4f}", "-r", str(fps),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
