@@ -192,6 +192,8 @@ def ensure_video_ai_schema():
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 3")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS files_deleted_at TIMESTAMPTZ")
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS usage_month DATE")
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS quota_charged BOOLEAN NOT NULL DEFAULT FALSE")
         connection.execute("""
             UPDATE video_projects
             SET expires_at = created_at + (retention_days * INTERVAL '1 day')
