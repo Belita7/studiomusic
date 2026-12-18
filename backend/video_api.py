@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import mimetypes
 import tempfile
 import uuid
@@ -214,7 +215,7 @@ def configure_video_router(auth_dependency):
             with tempfile.TemporaryDirectory(prefix="studiomusic-video-check-") as tmp:
                 audio_check = Path(tmp) / ("audio" + Path(project["audio_object_key"]).suffix)
                 download_file(project["audio_object_key"], audio_check)
-                duration = int(round(probe_duration(audio_check)))
+                duration = math.ceil(probe_duration(audio_check))
         except (VideoEngineError, VideoStorageError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         if duration > limits["max_duration"]:
