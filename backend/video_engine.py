@@ -1,0 +1,125 @@
+"""Free, local video assembly engine for StudioMusic.AI.
+
+This module uses the system FFmpeg binary only. It does not call paid APIs.
+It creates a slideshow-style music video from user-provided images and preserves
+the supplied audio track. Persistent storage and authenticated API routes are
+wired in a later integration step.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Iterable
+
+
+class VideoEngineError(RuntimeError):
+    """Raised when video rendering cannot be completed safely."""
+
+
+MAX_IMAGES = 30
+MAX_AUDIO_SECONDS = 300
+ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+
+
+def ffmpeg_binary() -> str:
+    binary = shutil.which("ffmpeg")
+    if not binary:
+        raise VideoEngineError(
+            "FFmpeg não está instalado no servidor. A montagem de vídeo está indisponível."
+        )
+    return binary
+
+
+def probe_duration(media_path: str | Path) -> float:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise VideoEngineError("FFprobe não está instalado no servidor.")
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    try:
+        duration = float(result.stdout.strip())
+    except (TypeError, ValueError) as exc:
+        raise VideoEngineError("Não foi possível determinar a duração do áudio.") from exc
+    if duration <= 0 or duration > MAX_AUDIO_SECONDS:
+        raise VideoEngineError("A música deve ter duração entre 1 segundo e 5 minutos.")
+    return duration
+
+
+def validate_inputs(images: Iterable[str | Path], audio_path: str | Path) -> list[Path]:
+    image_paths = [Path(item).resolve() for item in images]
+    audio = Path(audio_path).resolve()
+    if not 1 <= len(image_paths) <= MAX_IMAGES:
+        raise VideoEngineError(f"Adicione entre 1 e {MAX_IMAGES} imagens.")
+    if audio.suffix.lower() not in ALLOWED_AUDIO_SUFFIXES or not audio.is_file():
+        raise VideoEngineError("O ficheiro de áudio não é válido.")
+    for image in image_paths:
+        if image.suffix.lower() not in ALLOWED_IMAGE_SUFFIXES or not image.is_file():
+            raise VideoEngineError("Um dos ficheiros de imagem não é válido.")
+    return image_paths
+
+
+def render_music_video(
+    images: Iterable[str | Path],
+    audio_path: str | Path,
+    output_path: str | Path,
+    *,
+    resolution: str = "720p",
+    style: str = "cinematic",
+) -> Path:
+    """Render a simple animated image sequence with the original audio.
+
+    Inputs must already be stored in a private per-job directory. Callers are
+    responsible for authentication, quotas, upload limits and cleanup.
+    """
+    image_paths = validate_inputs(images, audio_path)
+    audio = Path(audio_path).resolve()
+    output = Path(output_path).resolve()
+    if resolution not in {"720p", "1080p"}:
+        raise VideoEngineError("Resolução não suportada.")
+    if style not in {"cinematic", "depth3d"}:
+        raise VideoEngineError("Estilo de animação não suportado.")
+
+    duration = probe_duration(audio)
+    width, height = (1280, 720) if resolution == "720p" else (1920, 1080)
+    segment_duration = duration / len(image_paths)
+    fps = 25
+    frames_per_image = max(1, round(segment_duration * fps))
+    filters = []
+    inputs = []
+    for index, image in enumerate(image_paths):
+        inputs.extend(["-loop", "1", "-t", f"{segment_duration:.4f}", "-i", str(image)])
+        zoom = "min(zoom+0.0008,1.12)" if style == "cinematic" else "min(zoom+0.0012,1.18)"
+        filters.append(
+            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},zoompan=z='{zoom}':d={frames_per_image}:"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
+            f"setsar=1,trim=duration={segment_duration:.4f},setpts=PTS-STARTPTS[v{index}]"
+        )
+    concat_inputs = "".join(f"[v{i}]" for i in range(len(image_paths)))
+    filters.append(f"{concat_inputs}concat=n={len(image_paths)}:v=1:a=0,format=yuv420p[vout]")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        ffmpeg_binary(), "-y", *inputs, "-i", str(audio),
+        "-filter_complex", ";".join(filters),
+        "-map", "[vout]", "-map", f"{len(image_paths)}:a:0",
+        "-t", f"{duration:.4f}", "-r", str(fps),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        str(output),
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired as exc:
+        raise VideoEngineError("A montagem excedeu o tempo máximo de processamento.") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "")[-1200:]
+        raise VideoEngineError(f"FFmpeg não conseguiu montar o vídeo: {detail}") from exc
+    if not output.is_file() or output.stat().st_size == 0:
+        raise VideoEngineError("O vídeo não foi criado.")
+    return output
