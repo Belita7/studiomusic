@@ -123,11 +123,13 @@ def configure_video_router(auth_dependency):
                 """INSERT INTO video_projects
                    (user_id, title, status, retention_days, expires_at)
                    VALUES (?, ?, 'draft', ?, NULL)
-                   RETURNING id""",
+                   RETURNING id AS project_id""",
                 (int(user["id"]), data.title.strip(), retention_days),
             ).fetchone()
             conn.commit()
-        return {"success": True, "project_id": int(row["id"]), "status": "draft"}
+        if row is None:
+            raise HTTPException(status_code=500, detail="Não foi possível confirmar a criação do projecto.")
+        return {"success": True, "project_id": int(row["project_id"]), "status": "draft"}
 
     @router.post("/projects/{project_id}/images")
     async def upload_image(project_id: int, file: UploadFile = File(...), user=Depends(_auth_dependency)):
