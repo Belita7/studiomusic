@@ -68,6 +68,7 @@ logger = logging.getLogger("studiomusic")
 # ============================================================
 
 from database import (
+    ensure_video_ai_schema,
     init_database,
     add_cover_column,
     add_public_column,
@@ -7103,6 +7104,7 @@ async def startup_event():
     global _notification_cleanup_task
 
     init_database()
+    ensure_video_ai_schema()
     add_cover_column()
     add_public_column()
     create_indexes()
