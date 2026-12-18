@@ -17,13 +17,13 @@ All project lookups are scoped to the authenticated user's ID. Administrators by
 
 ## Initial monthly allowances
 
-| Plan | Videos/month | Maximum duration/video | Resolution |
+| Plan | Videos/month | Maximum duration/video | Total seconds/month | Resolution |
 |---|---:|---:|---|
-| Free | 2 | 30 seconds | 720p |
-| Starter | 4 | 60 seconds | 720p |
-| Basic | 8 | 120 seconds | 720p |
-| Premium | 16 | 180 seconds | 1080p |
-| Admin | Unlimited | 300 seconds | 1080p |
+| Free | 2 | 30 seconds | 60 | 720p |
+| Starter | 4 | 60 seconds | 240 | 720p |
+| Basic | 8 | 120 seconds | 960 | 720p |
+| Premium | 16 | 180 seconds | 2880 | 1080p |
+| Admin | Unlimited | 300 seconds | Unlimited | 1080p |
 
 The quota is reserved atomically when a render is accepted and returned if rendering fails. A render uses FFmpeg to animate the uploaded images and keeps the supplied audio track. The `depth3d` style is a 2D pan/zoom treatment, not generated stereoscopic 3D.
 
