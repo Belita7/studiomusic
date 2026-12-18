@@ -21,7 +21,7 @@ class VideoEngineError(RuntimeError):
 MAX_IMAGES = 30
 MAX_AUDIO_SECONDS = 300
 ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
-ALLOWED_AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+ALLOWED_AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm"}
 
 
 def ffmpeg_binary() -> str:

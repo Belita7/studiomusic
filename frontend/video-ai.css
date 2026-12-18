@@ -29,3 +29,5 @@
 .va-scene-editor-field textarea:focus{outline:1px solid var(--orange);border-color:var(--orange)}
 
 .va-scene-editor-field input[type=file]{display:block;width:100%;margin-top:8px;color:inherit}.va-scene-editor-field small{display:block;opacity:.72;margin-top:5px}
+
+.va-record-button{display:inline-flex;align-items:center;justify-content:center;margin:8px 8px 8px 0;padding:10px 14px;border:1px solid #ff8b2b;border-radius:8px;background:#332217;color:#ffd0a3;font-size:12px;font-weight:800;cursor:pointer}.va-record-button:disabled{opacity:.55;cursor:wait}.va-record-status{display:block;color:#ffc078;font-size:11px;line-height:1.45;margin:5px 0}.va-voice-preview{display:block;width:100%;max-width:420px;height:38px;margin-top:8px}.va-voice-preview[hidden]{display:none}

@@ -47,7 +47,7 @@ IMAGE_TYPES = {
 AUDIO_TYPES = {
     "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wav": ".wav",
     "audio/x-wav": ".wav", "audio/mp4": ".m4a", "audio/aac": ".aac",
-    "audio/ogg": ".ogg", "application/ogg": ".ogg",
+    "audio/ogg": ".ogg", "application/ogg": ".ogg", "audio/webm": ".webm",
 }
 
 
@@ -251,7 +251,7 @@ def configure_video_router(auth_dependency):
         suffix = AUDIO_TYPES.get(mime)
         if not suffix:
             suffix = Path(file.filename or "").suffix.lower()
-            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg"}:
+            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm"}:
                 raise HTTPException(status_code=415, detail="Formato de áudio não suportado.")
         data = await file.read(MAX_AUDIO_BYTES + 1)
         await file.close()
@@ -285,7 +285,7 @@ def configure_video_router(auth_dependency):
         mime = (file.content_type or "").lower(); suffix = AUDIO_TYPES.get(mime)
         if not suffix:
             suffix = Path(file.filename or "").suffix.lower()
-            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg"}: raise HTTPException(status_code=415, detail="Formato de voz não suportado.")
+            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm"}: raise HTTPException(status_code=415, detail="Formato de voz não suportado.")
         data = await file.read(MAX_AUDIO_BYTES + 1); await file.close()
         if not data or len(data) > MAX_AUDIO_BYTES: raise HTTPException(status_code=413, detail="Cada gravação de voz deve ter no máximo 30 MB.")
         key = f"users/{int(user['id'])}/video/{project_id}/voice/scene-{scene_index}-{uuid.uuid4().hex}{suffix}"
