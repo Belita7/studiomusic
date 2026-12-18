@@ -281,10 +281,7 @@ def configure_video_router(auth_dependency):
         project = _owned_project(int(user["id"]), project_id)
         if project["status"] in {"queued", "processing", "completed"}:
             raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
-        script = project.get("story_script") or {}
-        if isinstance(script, str): script = json.loads(script)
-        scenes = script.get("scenes") or []
-        if scene_index < 0 or scene_index >= len(scenes): raise HTTPException(status_code=400, detail="A cena indicada não existe no roteiro.")
+        if scene_index < 0 or scene_index >= 8: raise HTTPException(status_code=400, detail="O índice da cena deve estar entre 0 e 7.")
         mime = (file.content_type or "").lower(); suffix = AUDIO_TYPES.get(mime)
         if not suffix:
             suffix = Path(file.filename or "").suffix.lower()
