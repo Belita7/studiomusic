@@ -317,7 +317,7 @@ def configure_video_router(auth_dependency):
 
     @router.get("/tts/status")
     def gemini_tts_status(user=Depends(_auth_dependency)):
-        enabled = (os.getenv("GEMINI_TTS_ENABLED", "").strip().lower() == "true" and os.getenv("GEMINI_TTS_FREE_TIER_CONFIRMED", "").strip().lower() == "true" and bool(os.getenv("GEMINI_API_KEY", "").strip()))
+        enabled = (os.getenv("GEMINI_TTS_ENABLED", "").strip().lower() == "true" and os.getenv("GEMINI_TTS_FREE_TIER_CONFIRMED", "").strip().lower() == "true" and bool(os.getenv("GEMINI_API_KEY", "").strip()) and os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip() in FREE_GEMINI_TTS_MODELS)
         return {"success": True, "enabled": enabled, "model": "gemini-3.8-flash-lite-tts" if enabled else None}
 
     @router.post("/projects/{project_id}/tts/{scene_index}")
