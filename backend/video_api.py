@@ -407,10 +407,10 @@ def configure_video_router(auth_dependency):
             with tempfile.TemporaryDirectory(prefix="studiomusic-video-check-") as tmp:
                 audio_check = Path(tmp) / ("audio" + Path(project["audio_object_key"]).suffix)
                 download_file(project["audio_object_key"], audio_check)
-                duration = math.ceil(probe_duration(audio_check))
+                audio_total = float(probe_duration(audio_check))
+                duration = math.ceil(audio_total)
         except (VideoEngineError, VideoStorageError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-        audio_total = float(probe_duration(audio_check))
         audio_start = float(data.audio_start_seconds or 0)
         if audio_start >= audio_total:
             raise HTTPException(status_code=422, detail="O início do trecho está fora da duração da música.")
