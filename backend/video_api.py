@@ -444,8 +444,12 @@ def configure_video_router(auth_dependency):
                 if not updated:
                     current = conn.execute("SELECT status FROM video_projects WHERE id = ? AND user_id = ?", (project_id, int(user["id"]))).fetchone()
                     current_status = current["status"] if current else "não encontrado"
+                    if current_status in {"queued", "processing", "completed"}:
+                        conn.execute("UPDATE video_monthly_usage SET videos_used = GREATEST(0, videos_used - 1), seconds_used = GREATEST(0, seconds_used - ?) WHERE user_id = ? AND usage_month = ?::date", (duration, int(user["id"]), month))
+                        conn.commit()
+                        return {"success": True, "project_id": project_id, "status": current_status, "duration_seconds": duration, "already_submitted": True}
                     logger.error("Video AI: falha ao colocar projecto %s na fila; estado actual=%s", project_id, current_status)
-                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}. Actualiza o histórico e tenta novamente.")
+                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}.")
                 conn.commit()
         else:
             with get_connection() as conn:
@@ -456,8 +460,11 @@ def configure_video_router(auth_dependency):
                 if not updated:
                     current = conn.execute("SELECT status FROM video_projects WHERE id = ? AND user_id = ?", (project_id, int(user["id"]))).fetchone()
                     current_status = current["status"] if current else "não encontrado"
+                    if current_status in {"queued", "processing", "completed"}:
+                        conn.commit()
+                        return {"success": True, "project_id": project_id, "status": current_status, "duration_seconds": duration, "already_submitted": True}
                     logger.error("Video AI: falha ao colocar projecto %s na fila; estado actual=%s", project_id, current_status)
-                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}. Actualiza o histórico e tenta novamente.")
+                    raise HTTPException(status_code=409, detail=f"Não foi possível colocar o projecto na fila. Estado actual: {current_status}.")
                 conn.commit()
         return {"success": True, "project_id": project_id, "status": "queued", "duration_seconds": duration}
 
