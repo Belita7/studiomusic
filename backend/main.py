@@ -1612,6 +1612,41 @@ def health():
     }
 
 
+@app.get("/api/admin/video/system-check")
+def admin_video_system_check(admin=Depends(require_admin)):
+    """Safe diagnostics for video prerequisites; never returns secret values."""
+    import shutil
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+
+    # These are the documented variable names for the R2 adapter.
+    # Only report presence, never return credentials or bucket secrets.
+    r2_required = (
+        "CLOUDFLARE_R2_ACCOUNT_ID",
+        "CLOUDFLARE_R2_ACCESS_KEY_ID",
+        "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+        "CLOUDFLARE_R2_BUCKET",
+    )
+    r2_present = {
+        name: bool(os.getenv(name, "").strip())
+        for name in r2_required
+    }
+
+    return {
+        "success": True,
+        "ffmpeg": {"available": bool(ffmpeg)},
+        "ffprobe": {"available": bool(ffprobe)},
+        "r2": {
+            "configured": all(r2_present.values()),
+            "variables_present": r2_present,
+            "public_url_configured": bool(os.getenv("CLOUDFLARE_R2_PUBLIC_URL", "").strip()),
+        },
+        "video_engine_ready": bool(ffmpeg and ffprobe and all(r2_present.values())),
+        "note": "Este diagnóstico verifica dependências e presença de variáveis; não testa ainda a escrita/leitura real no bucket R2."
+    }
+
+
 # ============================================================
 # CONFIG
 # ============================================================
