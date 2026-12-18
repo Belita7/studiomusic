@@ -33,6 +33,6 @@ A API autenticada, as tabelas PostgreSQL, as quotas e a página integrada já es
 4. Configurar um Render Cron Job diário, com Root Directory `backend`, comando `python video_cleanup.py` e as mesmas variáveis de ambiente do serviço web.
 5. Confirmar o comportamento em reinícios do Render antes de abrir a funcionalidade ao público.
 
-**Limitação operacional:** a geração usa `BackgroundTasks` do próprio processo FastAPI. Um reinício ou deploy do Render durante uma geração pode interrompê-la; esta versão ainda não tem uma fila de tarefas durável. A pasta temporária é apenas para processamento e não é armazenamento permanente.
+**Fila de geração:** os pedidos ficam registados na tabela `video_projects` com estado `queued`. Um worker em segundo plano consulta PostgreSQL, reserva cada trabalho com `FOR UPDATE SKIP LOCKED` (evitando que duas instâncias o processem ao mesmo tempo) e executa a montagem. Se o processo cair durante a geração, um trabalho que permaneça em `processing` por mais de 30 minutos volta automaticamente a `queued` e é tentado novamente. As informações necessárias para repor as quotas em caso de falha também ficam guardadas na base de dados. A pasta temporária continua a ser apenas para processamento; imagens, música e resultado permanecem no R2 privado.
 
 **Não activar a funcionalidade pública antes de concluir estas verificações.**
