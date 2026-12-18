@@ -27,3 +27,5 @@
 .va-scene-editor-field>span{display:block;font-size:11px;color:#d8d8e2;margin-bottom:5px}
 .va-scene-editor-field textarea{display:block;width:100%;resize:vertical;min-height:54px;padding:9px;background:#101017;border:1px solid #41414d;border-radius:8px;color:#f7f7fa;font:inherit;font-size:12px;line-height:1.45}
 .va-scene-editor-field textarea:focus{outline:1px solid var(--orange);border-color:var(--orange)}
+
+.va-scene-editor-field input[type=file]{display:block;width:100%;margin-top:8px;color:inherit}.va-scene-editor-field small{display:block;opacity:.72;margin-top:5px}
