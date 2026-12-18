@@ -189,6 +189,18 @@ def ensure_video_ai_schema():
                 PRIMARY KEY (user_id, usage_month)
             )
         """)
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 3")
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
+        connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS files_deleted_at TIMESTAMPTZ")
+        connection.execute("""
+            UPDATE video_projects
+            SET expires_at = created_at + (retention_days * INTERVAL '1 day')
+            WHERE expires_at IS NULL
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_video_projects_expiry
+            ON video_projects(expires_at) WHERE files_deleted_at IS NULL
+        """)
         connection.execute("""
             CREATE INDEX IF NOT EXISTS idx_video_projects_user_created
             ON video_projects(user_id, created_at DESC)
