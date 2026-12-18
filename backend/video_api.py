@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import io
 import json
+import base64
+import wave
 import logging
 import math
 import mimetypes
@@ -67,11 +69,22 @@ class StoryboardRequest(BaseModel):
     story_prompt: str = Field(min_length=20, max_length=1200)
 
 
+class SceneTTSRequest(BaseModel):
+    narration: str = Field(default="", max_length=1800)
+    dialogue: str = Field(default="", max_length=1800)
+    narrator_voice: str = Field(default="Kore", max_length=40)
+    character_voice: str = Field(default="Puck", max_length=40)
+    style: str = Field(default="natural, clear Portuguese narration", max_length=240)
+
+
 FREE_GEMINI_MODELS = {
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
     "gemini-2.5-flash-lite", "gemini-3.8-flash",
     "gemini-4-hydrogen",
 }
+
+FREE_GEMINI_TTS_MODELS = {"gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"}
+FREE_GEMINI_TTS_VOICES = {"Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat"}
 
 
 def _generate_storyboard(prompt: str):
@@ -302,6 +315,68 @@ def configure_video_router(auth_dependency):
             except Exception: logger.warning("Não foi possível remover a gravação de voz antiga da cena %s", scene_index)
         return {"success": True, "scene_index": scene_index, "voice_uploaded": True}
 
+    @router.get("/tts/status")
+    def gemini_tts_status(user=Depends(_auth_dependency)):
+        enabled = (os.getenv("GEMINI_TTS_ENABLED", "").strip().lower() == "true" and os.getenv("GEMINI_TTS_FREE_TIER_CONFIRMED", "").strip().lower() == "true" and bool(os.getenv("GEMINI_API_KEY", "").strip()) and os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip() in FREE_GEMINI_TTS_MODELS)
+        return {"success": True, "enabled": enabled, "model": "gemini-3.8-flash-lite-tts" if enabled else None}
+
+    @router.post("/projects/{project_id}/tts/{scene_index}")
+    def generate_scene_voice(project_id: int, scene_index: int, data: SceneTTSRequest, user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        if project.get("status") in {"queued", "processing", "completed"}: raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+        if scene_index < 0 or scene_index >= 8: raise HTTPException(status_code=400, detail="Índice de cena inválido.")
+        narration, dialogue = data.narration.strip(), data.dialogue.strip()
+        if not narration and not dialogue: raise HTTPException(status_code=400, detail="Escreve uma narração ou diálogo antes de gerar a voz.")
+        if data.narrator_voice not in FREE_GEMINI_TTS_VOICES or data.character_voice not in FREE_GEMINI_TTS_VOICES: raise HTTPException(status_code=400, detail="Voz seleccionada inválida.")
+        if not (os.getenv("GEMINI_TTS_ENABLED", "").strip().lower() == "true" and os.getenv("GEMINI_TTS_FREE_TIER_CONFIRMED", "").strip().lower() == "true"): raise HTTPException(status_code=503, detail="A geração automática está protegida e ainda não foi activada. Confirma primeiro a quota Gemini TTS gratuita no Google AI Studio; não foi feita nenhuma chamada nem cobrança.")
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key: raise HTTPException(status_code=503, detail="GEMINI_API_KEY não está configurada.")
+        model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip()
+        if model not in FREE_GEMINI_TTS_MODELS: raise HTTPException(status_code=503, detail="Modelo TTS não permitido. Só são aceites os modelos Gemini TTS da lista gratuita.")
+        if narration and dialogue:
+            parts = [{"text": narration, "speechMetadata": {"speaker": "Narrador", "style": data.style.strip() or "warm, clear narration"}}, {"text": dialogue, "speechMetadata": {"speaker": "Personagem", "style": "natural, expressive character dialogue"}}]
+            speech_config = {"multiSpeakerVoiceConfig": {"speakerVoiceConfigs": [{"speaker": "Narrador", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": data.narrator_voice}}}, {"speaker": "Personagem", "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": data.character_voice}}}]}}
+        else:
+            parts = [{"text": narration or dialogue, "speechMetadata": {"style": data.style.strip() or "natural, expressive Portuguese speech"}}]
+            voice = data.narrator_voice if narration else data.character_voice
+            speech_config = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+        payload = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": speech_config}}
+        request = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response: result = json.loads(response.read().decode("utf-8"))
+            audio_part = next((part.get("inlineData") for candidate in result.get("candidates", []) for part in candidate.get("content", {}).get("parts", []) if part.get("inlineData", {}).get("data")), None)
+            if not audio_part: raise ValueError("Gemini não devolveu áudio.")
+            audio_bytes = base64.b64decode(audio_part["data"], validate=True)
+            mime = str(audio_part.get("mimeType") or "audio/wav").split(";", 1)[0].lower()
+            if mime in {"audio/l16", "audio/pcm"} or not audio_bytes.startswith(b"RIFF"):
+                buffer = io.BytesIO()
+                with wave.open(buffer, "wb") as wav_file: wav_file.setnchannels(1); wav_file.setsampwidth(2); wav_file.setframerate(24000); wav_file.writeframes(audio_bytes)
+                audio_bytes = buffer.getvalue()
+            if len(audio_bytes) > MAX_AUDIO_BYTES or not audio_bytes.startswith(b"RIFF"): raise ValueError("Áudio WAV inválido ou demasiado grande.")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:400]
+            if exc.code == 429: raise HTTPException(status_code=429, detail="A quota gratuita Gemini TTS foi atingida. Tenta mais tarde; não será usado outro modelo.")
+            if exc.code in (403, 404): raise HTTPException(status_code=503, detail="O Google recusou o acesso gratuito ao Gemini TTS neste projecto. Confirma a elegibilidade no AI Studio; não será activado um modelo pago.")
+            logger.warning("Gemini TTS HTTP %s: %s", exc.code, detail)
+            raise HTTPException(status_code=502, detail="O Gemini TTS não conseguiu gerar a voz.")
+        except (urllib.error.URLError, TimeoutError): raise HTTPException(status_code=502, detail="Não foi possível contactar o Gemini TTS.")
+        except (KeyError, IndexError, TypeError, ValueError, base64.binascii.Error) as exc:
+            logger.warning("Gemini TTS response invalid: %s", str(exc)[:200])
+            raise HTTPException(status_code=502, detail="O Gemini TTS devolveu um áudio inválido.")
+        user_id = int(user["id"])
+        key = f"users/{user_id}/video/{project_id}/voice/scene-{scene_index}-{uuid.uuid4().hex}.wav"
+        try: upload_stream(io.BytesIO(audio_bytes), key, "audio/wav")
+        except VideoStorageError as exc: raise HTTPException(status_code=503, detail=str(exc))
+        voice_keys = project.get("scene_voice_keys") or {}
+        if isinstance(voice_keys, str): voice_keys = json.loads(voice_keys)
+        old_key = voice_keys.get(str(scene_index)); voice_keys[str(scene_index)] = key
+        with get_connection() as conn:
+            conn.execute("UPDATE video_projects SET scene_voice_keys = ?::jsonb, expires_at = COALESCE(expires_at, NOW() + (retention_days * INTERVAL '1 day')), updated_at = NOW() WHERE id = ? AND user_id = ?", (json.dumps(voice_keys), project_id, int(user["id"])))
+            conn.commit()
+        if old_key:
+            try: delete_object(old_key)
+            except Exception: logger.warning("Não foi possível remover a gravação anterior da cena %s", scene_index)
+        return {"success": True, "scene_index": scene_index, "voice_generated": True, "format": "wav"}
     @router.post("/projects/{project_id}/generate", status_code=202)
     def generate(project_id: int, data: GenerateRequest, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
