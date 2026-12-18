@@ -27,9 +27,9 @@
         <label for="imageFiles">Fotografias <small>Até 30 imagens · 12 MB cada</small></label>
         <input id="imageFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple>
         <div id="imagePreview" class="va-preview"><span class="material-icons">add_photo_alternate</span><span>Adicionar fotografias</span></div>
-        <label for="audioFile">Música original <small>MP3, WAV, M4A · até 30 MB</small></label>
+        <label for="audioFile">Música de fundo do vídeo <small>Obrigatória · MP3, WAV, M4A · até 30 MB</small></label>
         <input id="audioFile" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*">
-        <div id="audioName" class="va-file-note">Nenhuma música seleccionada.</div>
+        <div id="audioName" class="va-file-note">Nenhuma música de fundo seleccionada. Escolhe aqui a faixa que acompanhará todo o vídeo.</div><p class="va-audio-field-help">Atenção: os ficheiros carregados em “Voz desta cena” são apenas narração/diálogo. Não substituem esta música de fundo.</p>
         <div class="va-audio-trim">
           <strong>Escolher trecho da música</strong>
           
@@ -46,7 +46,7 @@
         <div id="storyPromptWrap"><label for="storyPrompt">Ideia do vídeo <small>O que queres mostrar?</small></label><textarea id="storyPrompt" maxlength="1200" rows="5" placeholder="Ex.: Cria um vídeo promocional sobre Angola, mostrando um jovem músico a levar a sua música do Uíge para o mundo. Usa imagens com ambiente cinematográfico e uma mensagem de esperança."></textarea><button type="button" id="createStoryboard" class="va-secondary">Criar roteiro IA</button><div id="storyboardPreview" class="va-note" aria-live="polite"></div>
           <div id="sceneImageAssignments" class="va-scene-assignments" aria-live="polite"></div>
           <div id="sceneVisualPreview" class="va-scene-visual-preview" aria-live="polite"></div>
-          <div id="sceneScriptEditor" class="va-scene-script-editor" aria-live="polite"></div><details class="va-help"><summary>Opções de voz e cenas</summary><p>Grava ou carrega voz por cena. A música original continua como fundo. A geração de voz IA depende da quota gratuita disponível.</p><p>O roteiro inclui sugestões visuais e de câmara; as imagens são fornecidas por ti.</p></details></div>
+          <div id="sceneScriptEditor" class="va-scene-script-editor" aria-live="polite"></div><details class="va-help"><summary>Opções de voz e cenas</summary><p>Grava ou carrega apenas narração ou diálogo para cada cena. A música de fundo deve ser escolhida no campo próprio acima. A geração de voz IA depende da quota gratuita disponível.</p><p>O roteiro inclui sugestões visuais e de câmara; as imagens são fornecidas por ti.</p></details></div>
         <details class="va-help"><summary>Sobre os estilos</summary><p>Promocional: montagem suave. Cinematográfico: movimentos de câmara. 3D: profundidade simulada. História visual: roteiro por cenas com IA. A música original é preservada.</p></details>
         <button id="createVideo" class="va-primary"><span class="material-icons">auto_awesome</span> Criar vídeo</button>
         <div id="formMessage" class="va-message" role="status"></div>
