@@ -54,7 +54,7 @@ class ProjectCreate(BaseModel):
 
 class GenerateRequest(BaseModel):
     resolution: str = Field(default="720p", pattern="^(720p|1080p)$")
-    style: str = Field(default="cinematic", pattern="^(cinematic|depth3d)$")
+    style: str = Field(default="cinematic", pattern="^(cinematic|depth3d|promo|story)$")
 
 
 def _plan_for(user):
