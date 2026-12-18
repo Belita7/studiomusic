@@ -475,6 +475,9 @@ def _job_arguments(job):
     images = job.get("image_object_keys") or []
     if isinstance(images, str):
         images = json.loads(images)
+    scene_image_indices = job.get("scene_image_indices") or []
+    if isinstance(scene_image_indices, str):
+        scene_image_indices = json.loads(scene_image_indices)
     usage_month = job.get("usage_month")
     month = (
         usage_month.isoformat()
@@ -482,7 +485,7 @@ def _job_arguments(job):
         else str(usage_month or date.today().replace(day=1))
     )
     return (
-        int(job["id"]), int(job["user_id"]), images,
+        int(job["id"]), int(job["user_id"]), images, scene_image_indices,
         job["audio_object_key"], job["resolution"], job["style"],
         int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
         month,
@@ -503,7 +506,7 @@ def _video_worker_loop():
             time.sleep(10)
 
 
-def _render_job(project_id, user_id, image_keys, audio_key, resolution, style, duration, charged, month):
+def _render_job(project_id, user_id, image_keys, scene_image_indices, audio_key, resolution, style, duration, charged, month):
     """Render in a temporary directory; persist only private R2 object keys."""
     try:
         with get_connection() as conn:
@@ -516,6 +519,10 @@ def _render_job(project_id, user_id, image_keys, audio_key, resolution, style, d
                 path = root / f"image-{index:02d}{Path(key).suffix.lower()}"
                 download_file(key, path)
                 local_images.append(path)
+            if style == "story" and scene_image_indices:
+                if any(type(i) is not int or i < 0 or i >= len(local_images) for i in scene_image_indices):
+                    raise VideoEngineError("A associação de fotografias às cenas é inválida.")
+                local_images = [local_images[i] for i in scene_image_indices]
             audio_path = root / f"audio{Path(audio_key).suffix.lower()}"
             output_path = root / "video.mp4"
             download_file(audio_key, audio_path)
