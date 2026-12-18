@@ -363,7 +363,8 @@ def configure_video_router(auth_dependency):
         except (KeyError, IndexError, TypeError, ValueError, base64.binascii.Error) as exc:
             logger.warning("Gemini TTS response invalid: %s", str(exc)[:200])
             raise HTTPException(status_code=502, detail="O Gemini TTS devolveu um áudio inválido.")
-        key = f"users/{int(user["id"])}/video/{project_id}/voice/scene-{scene_index}-{uuid.uuid4().hex}.wav"
+        user_id = int(user["id"])
+        key = f"users/{user_id}/video/{project_id}/voice/scene-{scene_index}-{uuid.uuid4().hex}.wav"
         try: upload_stream(io.BytesIO(audio_bytes), key, "audio/wav")
         except VideoStorageError as exc: raise HTTPException(status_code=503, detail=str(exc))
         voice_keys = project.get("scene_voice_keys") or {}
