@@ -119,7 +119,7 @@ def configure_video_router(auth_dependency):
                    (user_id, title, status, retention_days, expires_at)
                    VALUES (?, ?, 'draft', ?, NULL)
                    RETURNING id""",
-                (int(user["id"]), data.title.strip(), retention_days, retention_days),
+                (int(user["id"]), data.title.strip(), retention_days),
             ).fetchone()
             conn.commit()
         return {"success": True, "project_id": int(row["id"]), "status": "draft"}
