@@ -23,13 +23,16 @@ O pacote Python `boto3` já consta nas dependências atuais. O adaptador reutili
 
 Foi acrescentado o diagnóstico administrativo `GET /api/admin/video/system-check` (exige JWT de administrador). Depois do deploy, chamar esse endpoint com o token do admin para confirmar FFmpeg/FFprobe e testar o acesso ao bucket R2. O teste usa `head_bucket` e não faz upload de ficheiros.
 
-## O que falta antes de ativar aos utilizadores
+## Verificações obrigatórias antes de activar aos utilizadores
 
-1. Fazer deploy de teste e verificar FFmpeg/FFprobe no Render.
-2. Confirmar que as chaves R2 existentes têm permissão para listar/verificar o bucket e gerir objetos.
-3. Criar tabela de projetos/tarefas e quotas mensais no PostgreSQL.
-4. Implementar endpoints autenticados de upload, geração, estado, histórico e download.
-5. Aplicar limites por plano no backend e testes de isolamento entre utilizadores.
-6. Integrar a página Video AI na navegação existente e testar em telemóvel.
+A API autenticada, as tabelas PostgreSQL, as quotas e a página integrada já estão nesta branch. Antes de publicar, ainda é necessário:
 
-**Não ativar a funcionalidade pública antes de concluir os pontos acima.** A pasta temporária do Render não é armazenamento permanente e pode ser apagada em reinícios ou novos deploys.
+1. Confirmar no Render que o **Root Directory** é `backend`, para instalar `apt.txt` e `requirements.txt` desta pasta.
+2. Fazer deploy de teste e chamar `GET /api/admin/video/system-check` com uma sessão de administrador. Confirmar FFmpeg, FFprobe e ligação ao bucket R2.
+3. Testar criação de projecto, upload, geração, histórico, download e eliminação com contas de planos diferentes.
+4. Configurar um Render Cron Job diário, com Root Directory `backend`, comando `python video_cleanup.py` e as mesmas variáveis de ambiente do serviço web.
+5. Confirmar o comportamento em reinícios do Render antes de abrir a funcionalidade ao público.
+
+**Limitação operacional:** a geração usa `BackgroundTasks` do próprio processo FastAPI. Um reinício ou deploy do Render durante uma geração pode interrompê-la; esta versão ainda não tem uma fila de tarefas durável. A pasta temporária é apenas para processamento e não é armazenamento permanente.
+
+**Não activar a funcionalidade pública antes de concluir estas verificações.**
