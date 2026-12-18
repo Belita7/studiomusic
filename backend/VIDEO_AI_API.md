@@ -37,7 +37,7 @@ The quota is reserved atomically when a render is accepted and returned if rende
 
 ## Temporary file retention and automatic cleanup
 
-Each project receives a retention period when it is created. The period is saved
+Each completed project receives its retention period when rendering finishes. The period is saved
 with the project so later plan changes do not shorten or extend an existing project:
 Free 3 days, Starter 7 days, Basic 15 days, Premium 30 days, Admin 90 days.
 The expiry applies to uploaded images, the original audio and the rendered MP4.
