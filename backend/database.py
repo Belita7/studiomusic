@@ -173,7 +173,7 @@ def ensure_video_ai_schema():
                 resolution TEXT NOT NULL DEFAULT '720p'
                     CHECK (resolution IN ('720p', '1080p')),
                 style TEXT NOT NULL DEFAULT 'cinematic'
-                    CHECK (style IN ('cinematic', 'depth3d')),
+                    CHECK (style IN ('cinematic', 'depth3d', 'promo', 'story')),
                 error_message TEXT,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -194,6 +194,13 @@ def ensure_video_ai_schema():
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS files_deleted_at TIMESTAMPTZ")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS usage_month DATE")
         connection.execute("ALTER TABLE video_projects ADD COLUMN IF NOT EXISTS quota_charged BOOLEAN NOT NULL DEFAULT FALSE")
+        # Expand the legacy style constraint so newly added Video AI modes can be saved.
+        connection.execute("ALTER TABLE video_projects DROP CONSTRAINT IF EXISTS video_projects_style_check")
+        connection.execute("""
+            ALTER TABLE video_projects
+            ADD CONSTRAINT video_projects_style_check
+            CHECK (style IN ('cinematic', 'depth3d', 'promo', 'story'))
+        """)
         connection.execute("""
             UPDATE video_projects
             SET expires_at = created_at + (retention_days * INTERVAL '1 day')
