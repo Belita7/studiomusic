@@ -276,6 +276,35 @@ def configure_video_router(auth_dependency):
                 logger.warning("Não foi possível remover o áudio antigo do projecto %s", project_id)
         return {"success": True, "audio_uploaded": True}
 
+    @router.post("/projects/{project_id}/voice/{scene_index}")
+    async def upload_scene_voice(project_id: int, scene_index: int, file: UploadFile = File(...), user=Depends(_auth_dependency)):
+        project = _owned_project(int(user["id"]), project_id)
+        if project["status"] in {"queued", "processing", "completed"}:
+            raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
+        script = project.get("story_script") or {}
+        if isinstance(script, str): script = json.loads(script)
+        scenes = script.get("scenes") or []
+        if scene_index < 0 or scene_index >= len(scenes): raise HTTPException(status_code=400, detail="A cena indicada não existe no roteiro.")
+        mime = (file.content_type or "").lower(); suffix = AUDIO_TYPES.get(mime)
+        if not suffix:
+            suffix = Path(file.filename or "").suffix.lower()
+            if suffix not in {".mp3", ".wav", ".m4a", ".aac", ".ogg"}: raise HTTPException(status_code=415, detail="Formato de voz não suportado.")
+        data = await file.read(MAX_AUDIO_BYTES + 1); await file.close()
+        if not data or len(data) > MAX_AUDIO_BYTES: raise HTTPException(status_code=413, detail="Cada gravação de voz deve ter no máximo 30 MB.")
+        key = f"users/{int(user['id'])}/video/{project_id}/voice/scene-{scene_index}-{uuid.uuid4().hex}{suffix}"
+        try: upload_stream(io.BytesIO(data), key, mime or mimetypes.guess_type("voice"+suffix)[0] or "application/octet-stream")
+        except VideoStorageError as exc: raise HTTPException(status_code=503, detail=str(exc))
+        voice_keys = project.get("scene_voice_keys") or {}
+        if isinstance(voice_keys, str): voice_keys = json.loads(voice_keys)
+        old_key = voice_keys.get(str(scene_index)); voice_keys[str(scene_index)] = key
+        with get_connection() as conn:
+            conn.execute("UPDATE video_projects SET scene_voice_keys = ?::jsonb, expires_at = COALESCE(expires_at, NOW() + (retention_days * INTERVAL '1 day')), updated_at = NOW() WHERE id = ? AND user_id = ?", (json.dumps(voice_keys), project_id, int(user["id"])))
+            conn.commit()
+        if old_key:
+            try: delete_object(old_key)
+            except Exception: logger.warning("Não foi possível remover a gravação de voz antiga da cena %s", scene_index)
+        return {"success": True, "scene_index": scene_index, "voice_uploaded": True}
+
     @router.post("/projects/{project_id}/generate", status_code=202)
     def generate(project_id: int, data: GenerateRequest, user=Depends(_auth_dependency)):
         project = _owned_project(int(user["id"]), project_id)
@@ -381,6 +410,9 @@ def configure_video_router(auth_dependency):
         keys = list(project.get("image_object_keys") or [])
         if isinstance(keys, str):
             keys = json.loads(keys)
+        voice_keys = project.get("scene_voice_keys") or {}
+        if isinstance(voice_keys, str): voice_keys = json.loads(voice_keys)
+        keys += list(voice_keys.values())
         keys += [project.get("audio_object_key"), project.get("output_object_key")]
         deletion_failed = False
         for key in dict.fromkeys(key for key in keys if key):
@@ -395,7 +427,7 @@ def configure_video_router(auth_dependency):
             conn.execute(
                 """UPDATE video_projects
                    SET status = 'deleted', image_object_keys = '[]'::jsonb,
-                       audio_object_key = NULL, output_object_key = NULL,
+                       audio_object_key = NULL, scene_voice_keys = '{}'::jsonb, output_object_key = NULL,
                        files_deleted_at = COALESCE(files_deleted_at, NOW()),
                        updated_at = NOW()
                    WHERE id = ? AND user_id = ?""",
@@ -420,6 +452,7 @@ def _public_project(project):
         "resolution": project.get("resolution"), "style": project.get("style"),
         "story_prompt": project.get("story_prompt") or "",
         "story_script": project.get("story_script") or {},
+        "voice_scene_count": len(project.get("scene_voice_keys") or {}),
         "error_message": project.get("error_message"),
         "created_at": str(project.get("created_at") or ""),
         "updated_at": str(project.get("updated_at") or ""),
@@ -478,6 +511,9 @@ def _job_arguments(job):
     scene_image_indices = job.get("scene_image_indices") or []
     if isinstance(scene_image_indices, str):
         scene_image_indices = json.loads(scene_image_indices)
+    scene_voice_keys = job.get("scene_voice_keys") or {}
+    if isinstance(scene_voice_keys, str):
+        scene_voice_keys = json.loads(scene_voice_keys)
     usage_month = job.get("usage_month")
     month = (
         usage_month.isoformat()
@@ -485,7 +521,7 @@ def _job_arguments(job):
         else str(usage_month or date.today().replace(day=1))
     )
     return (
-        int(job["id"]), int(job["user_id"]), images, scene_image_indices,
+        int(job["id"]), int(job["user_id"]), images, scene_image_indices, scene_voice_keys,
         job["audio_object_key"], job["resolution"], job["style"],
         int(job["duration_seconds"] or 0), bool(job.get("quota_charged")),
         month,
@@ -506,7 +542,7 @@ def _video_worker_loop():
             time.sleep(10)
 
 
-def _render_job(project_id, user_id, image_keys, scene_image_indices, audio_key, resolution, style, duration, charged, month):
+def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voice_keys, audio_key, resolution, style, duration, charged, month):
     """Render in a temporary directory; persist only private R2 object keys."""
     try:
         with get_connection() as conn:
@@ -526,7 +562,14 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, audio_key,
             audio_path = root / f"audio{Path(audio_key).suffix.lower()}"
             output_path = root / "video.mp4"
             download_file(audio_key, audio_path)
-            render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style)
+            local_voice_tracks = []
+            for scene_key, voice_key in (scene_voice_keys or {}).items():
+                scene_number = int(scene_key)
+                if scene_number < 0 or scene_number >= len(local_images): raise VideoEngineError("A gravação de voz está associada a uma cena inválida.")
+                voice_path = root / f"voice-{scene_number:02d}{Path(voice_key).suffix.lower()}"
+                download_file(voice_key, voice_path)
+                local_voice_tracks.append((scene_number, voice_path))
+            render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style, voice_tracks=local_voice_tracks)
             output_key = f"users/{user_id}/video/{project_id}/output/{uuid.uuid4().hex}.mp4"
             upload_file(output_path, output_key, "video/mp4")
         with get_connection() as conn:
