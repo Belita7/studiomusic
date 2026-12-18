@@ -49,6 +49,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
+      - name: Install backend Python dependencies
+        run: pip install -r requirements.txt
       - name: Check Python syntax
         run: python -m compileall -q video_api.py video_engine.py video_storage.py video_cleanup.py database.py main.py
       - name: Run video engine tests
