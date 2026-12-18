@@ -157,7 +157,7 @@ def configure_video_router(auth_dependency):
         keys.append(key)
         with get_connection() as conn:
             conn.execute(
-                "UPDATE video_projects SET image_object_keys = ?::jsonb, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                "UPDATE video_projects SET image_object_keys = ?::jsonb, expires_at = COALESCE(expires_at, NOW() + (retention_days * INTERVAL '1 day')), updated_at = NOW() WHERE id = ? AND user_id = ?",
                 (json.dumps(keys), project_id, int(user["id"])),
             )
             conn.commit()
@@ -186,7 +186,7 @@ def configure_video_router(auth_dependency):
         old_key = project.get("audio_object_key")
         with get_connection() as conn:
             conn.execute(
-                "UPDATE video_projects SET audio_object_key = ?, updated_at = NOW() WHERE id = ? AND user_id = ?",
+                "UPDATE video_projects SET audio_object_key = ?, expires_at = COALESCE(expires_at, NOW() + (retention_days * INTERVAL '1 day')), updated_at = NOW() WHERE id = ? AND user_id = ?",
                 (key, project_id, int(user["id"])),
             )
             conn.commit()
