@@ -169,3 +169,18 @@ def check_connection() -> bool:
             "Não foi possível confirmar o acesso ao bucket Cloudflare R2. "
             "Verifique as permissões da chave e o nome do bucket."
         ) from exc
+
+
+def download_file(object_key: str, destination: str | Path) -> Path:
+    """Download a private R2 object to a caller-owned temporary path."""
+    key = _validate_key(object_key)
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    client, bucket = _client()
+    try:
+        client.download_file(bucket, key, str(path))
+    except Exception as exc:
+        raise VideoStorageError("Não foi possível obter um ficheiro do Cloudflare R2.") from exc
+    if not path.is_file() or path.stat().st_size == 0:
+        raise VideoStorageError("O ficheiro guardado no Cloudflare R2 está vazio ou indisponível.")
+    return path
