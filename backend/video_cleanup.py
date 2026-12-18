@@ -22,7 +22,9 @@ def cleanup_expired_projects() -> dict:
         rows = conn.execute(
             """SELECT id, image_object_keys, audio_object_key, output_object_key
                FROM video_projects
-               WHERE expires_at <= NOW() AND files_deleted_at IS NULL
+               WHERE expires_at <= NOW()
+                 AND files_deleted_at IS NULL
+                 AND status NOT IN ('queued', 'processing')
                ORDER BY expires_at ASC
                LIMIT 500"""
         ).fetchall()
