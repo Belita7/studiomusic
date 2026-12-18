@@ -7162,3 +7162,12 @@ async def shutdown_notification_cleanup():
         except asyncio.CancelledError:
             pass
         _notification_cleanup_task = None
+
+
+# ============================================================
+# VIDEO AI — ROTAS AUTENTICADAS
+# ============================================================
+from video_api import router as video_ai_router, configure_video_router
+
+configure_video_router(get_current_user)
+app.include_router(video_ai_router)
