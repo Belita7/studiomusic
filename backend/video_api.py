@@ -337,7 +337,7 @@ def configure_video_router(auth_dependency):
             with get_connection() as conn:
                 updated = conn.execute(
                     "UPDATE video_projects SET status = 'queued', resolution = ?, style = ?, story_prompt = ?, story_script = ?::jsonb, scene_image_indices = ?::jsonb, duration_seconds = ?, usage_month = ?::date, quota_charged = FALSE, error_message = NULL, updated_at = NOW() WHERE id = ? AND user_id = ? AND status IN ('draft', 'failed') RETURNING id",
-                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", duration, month, project_id, int(user["id"])),
+                    (data.resolution, data.style, story_prompt if data.style == "story" else "", json.dumps(data.story_script) if data.style == "story" and data.story_script else "{}", json.dumps(scene_image_indices), duration, month, project_id, int(user["id"])),
                 ).fetchone()
                 if not updated:
                     raise HTTPException(status_code=409, detail="Este projecto já foi enviado para geração.")
