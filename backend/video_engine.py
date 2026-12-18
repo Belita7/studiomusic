@@ -37,14 +37,14 @@ def probe_duration(media_path: str | Path) -> float:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         raise VideoEngineError("FFprobe não está instalado no servidor.")
-    result = subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)],
-        check=True, capture_output=True, text=True, timeout=30,
-    )
     try:
+        result = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
         duration = float(result.stdout.strip())
-    except (TypeError, ValueError) as exc:
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError) as exc:
         raise VideoEngineError("Não foi possível determinar a duração do áudio.") from exc
     if duration <= 0 or duration > MAX_AUDIO_SECONDS:
         raise VideoEngineError("A música deve ter duração entre 1 segundo e 5 minutos.")
@@ -93,7 +93,9 @@ def render_music_video(
     filters = []
     inputs = []
     for index, image in enumerate(image_paths):
-        inputs.extend(["-loop", "1", "-t", f"{segment_duration:.4f}", "-i", str(image)])
+        # Feed exactly one still frame to zoompan. At the default 25 fps,
+        # using a segment-length input here multiplies the intended output.
+        inputs.extend(["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(image)])
         zoom = "min(zoom+0.0008,1.12)" if style == "cinematic" else "min(zoom+0.0012,1.18)"
         filters.append(
             f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
