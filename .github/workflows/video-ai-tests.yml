@@ -1,0 +1,57 @@
+name: Video AI tests
+
+on:
+  pull_request:
+    paths:
+      - "backend/video_engine.py"
+      - "backend/video_api.py"
+      - "backend/video_storage.py"
+      - "backend/video_cleanup.py"
+      - "backend/database.py"
+      - "backend/main.py"
+      - "backend/requirements.txt"
+      - "backend/apt.txt"
+      - "backend/tests/**"
+      - "backend/VIDEO_AI_*.md"
+      - "frontend/video-ai.*"
+      - ".github/workflows/video-ai-tests.yml"
+  push:
+    branches:
+      - feature/studiomusic-video-ai
+    paths:
+      - "backend/video_engine.py"
+      - "backend/video_api.py"
+      - "backend/video_storage.py"
+      - "backend/video_cleanup.py"
+      - "backend/database.py"
+      - "backend/main.py"
+      - "backend/requirements.txt"
+      - "backend/apt.txt"
+      - "backend/tests/**"
+      - "backend/VIDEO_AI_*.md"
+      - "frontend/video-ai.*"
+      - ".github/workflows/video-ai-tests.yml"
+
+jobs:
+  video-engine:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install backend Python dependencies
+        run: pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m compileall -q video_api.py video_engine.py video_storage.py video_cleanup.py database.py main.py
+      - name: Run video engine tests
+        run: python -m unittest discover -s tests -v

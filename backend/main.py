@@ -68,6 +68,7 @@ logger = logging.getLogger("studiomusic")
 # ============================================================
 
 from database import (
+    ensure_video_ai_schema,
     init_database,
     add_cover_column,
     add_public_column,
@@ -1609,6 +1610,57 @@ def health():
 
             "admin": True
         }
+    }
+
+
+@app.get("/api/admin/video/system-check")
+def admin_video_system_check(admin=Depends(require_admin)):
+    """Safe diagnostics for video prerequisites and private R2 access."""
+    import shutil
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+
+    # Support both the existing StudioMusic names and the newer aliases.
+    r2_groups = {
+        "account_or_endpoint": ("CLOUDFLARE_R2_ACCOUNT_ID", "R2_ACCOUNT_ID", "R2_ENDPOINT"),
+        "access_key": ("CLOUDFLARE_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID"),
+        "secret_key": ("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "R2_SECRET_ACCESS_KEY"),
+        "bucket": ("CLOUDFLARE_R2_BUCKET", "R2_BUCKET_NAME"),
+    }
+    r2_present = {
+        label: any(bool(os.getenv(name, "").strip()) for name in names)
+        for label, names in r2_groups.items()
+    }
+
+    r2_connection = {"tested": False, "available": False}
+    if all(r2_present.values()):
+        try:
+            from video_storage import check_connection
+            r2_connection = {"tested": True, "available": bool(check_connection())}
+        except Exception:
+            # Do not expose provider errors, credentials, endpoint, or bucket details.
+            r2_connection = {"tested": True, "available": False}
+
+    return {
+        "success": True,
+        "ffmpeg": {"available": bool(ffmpeg)},
+        "ffprobe": {"available": bool(ffprobe)},
+        "r2": {
+            "configured": all(r2_present.values()),
+            "variables_present": r2_present,
+            "connection_tested": r2_connection["tested"],
+            "connection_available": r2_connection["available"],
+            "public_url_configured": bool(
+                os.getenv("CLOUDFLARE_R2_PUBLIC_URL", "").strip()
+                or os.getenv("R2_PUBLIC_URL", "").strip()
+            ),
+        },
+        "video_engine_ready": bool(
+            ffmpeg and ffprobe and all(r2_present.values())
+            and r2_connection["available"]
+        ),
+        "note": "O diagnóstico confirma os pré-requisitos do Video AI; as rotas de criação, carregamento, geração e download estão registadas nesta versão."
     }
 
 
@@ -7052,6 +7104,7 @@ async def startup_event():
     global _notification_cleanup_task
 
     init_database()
+    ensure_video_ai_schema()
     add_cover_column()
     add_public_column()
     create_indexes()
@@ -7109,3 +7162,12 @@ async def shutdown_notification_cleanup():
         except asyncio.CancelledError:
             pass
         _notification_cleanup_task = None
+
+
+# ============================================================
+# VIDEO AI — ROTAS AUTENTICADAS
+# ============================================================
+from video_api import router as video_ai_router, configure_video_router
+
+configure_video_router(get_current_user)
+app.include_router(video_ai_router)

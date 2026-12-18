@@ -1,0 +1,2 @@
+# Dependências de sistema necessárias ao StudioMusic Video AI
+ffmpeg
