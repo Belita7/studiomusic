@@ -563,10 +563,13 @@ def _start_video_worker():
     global _worker_started
     with _worker_lock:
         if _worker_started:
+            logger.info("Video AI worker já iniciado neste processo.")
             return
+        logger.info("A iniciar Video AI worker persistente.")
         thread = threading.Thread(target=_video_worker_loop, name="video-ai-worker", daemon=True)
         thread.start()
         _worker_started = True
+        logger.info("Thread do Video AI worker iniciada.")
 
 
 def _claim_next_video_job():
@@ -629,10 +632,12 @@ def _job_arguments(job):
 
 def _video_worker_loop():
     """Claim durable jobs with SKIP LOCKED and recover abandoned leases."""
+    logger.info("Video AI worker entrou no ciclo de procura de trabalhos.")
     while True:
         try:
             job = _claim_next_video_job()
             if job:
+                logger.info("Video AI worker aceitou projecto %s.", job.get("id"))
                 _render_job(*_job_arguments(job))
             else:
                 time.sleep(5)
@@ -643,6 +648,7 @@ def _video_worker_loop():
 
 def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voice_keys, audio_key, resolution, style, duration, charged, month, audio_segment=None):
     """Render in a temporary directory; persist only private R2 object keys."""
+    logger.info("Projecto %s: início da geração (imagens=%s, estilo=%s, resolução=%s, duração=%ss).", project_id, len(image_keys), style, resolution, duration)
     try:
         with get_connection() as conn:
             conn.execute("UPDATE video_projects SET status = 'processing', updated_at = NOW() WHERE id = ? AND user_id = ?", (project_id, user_id))
@@ -652,6 +658,7 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voic
             local_images = []
             for index, key in enumerate(image_keys):
                 path = root / f"image-{index:02d}{Path(key).suffix.lower()}"
+                logger.info("Projecto %s: a descarregar imagem %s/%s.", project_id, index + 1, len(image_keys))
                 download_file(key, path)
                 local_images.append(path)
             if style == "story" and scene_image_indices:
@@ -660,6 +667,7 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voic
                 local_images = [local_images[i] for i in scene_image_indices]
             audio_path = root / f"audio{Path(audio_key).suffix.lower()}"
             output_path = root / "video.mp4"
+            logger.info("Projecto %s: a descarregar música de fundo.", project_id)
             download_file(audio_key, audio_path)
             local_voice_tracks = []
             for scene_key, voice_key in (scene_voice_keys or {}).items():
@@ -669,7 +677,9 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voic
                 download_file(voice_key, voice_path)
                 local_voice_tracks.append((scene_number, voice_path))
             segment = audio_segment or {}
+            logger.info("Projecto %s: a iniciar renderização FFmpeg.", project_id)
             render_music_video(local_images, audio_path, output_path, resolution=resolution, style=style, voice_tracks=local_voice_tracks, audio_start_seconds=float(segment.get("start", 0)), audio_duration_seconds=float(segment.get("duration", duration)))
+            logger.info("Projecto %s: FFmpeg terminou; a enviar MP4 para armazenamento.", project_id)
             output_key = f"users/{user_id}/video/{project_id}/output/{uuid.uuid4().hex}.mp4"
             upload_file(output_path, output_key, "video/mp4")
         with get_connection() as conn:
@@ -678,6 +688,7 @@ def _render_job(project_id, user_id, image_keys, scene_image_indices, scene_voic
                 (output_key, project_id, user_id),
             )
             conn.commit()
+        logger.info("Projecto %s: geração concluída com sucesso.", project_id)
     except Exception as exc:
         logger.exception("Falha na geração do vídeo %s", project_id)
         with get_connection() as conn:
