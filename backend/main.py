@@ -1614,24 +1614,32 @@ def health():
 
 @app.get("/api/admin/video/system-check")
 def admin_video_system_check(admin=Depends(require_admin)):
-    """Safe diagnostics for video prerequisites; never returns secret values."""
+    """Safe diagnostics for video prerequisites and private R2 access."""
     import shutil
 
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
 
-    # These are the documented variable names for the R2 adapter.
-    # Only report presence, never return credentials or bucket secrets.
-    r2_required = (
-        "CLOUDFLARE_R2_ACCOUNT_ID",
-        "CLOUDFLARE_R2_ACCESS_KEY_ID",
-        "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
-        "CLOUDFLARE_R2_BUCKET",
-    )
-    r2_present = {
-        name: bool(os.getenv(name, "").strip())
-        for name in r2_required
+    # Support both the existing StudioMusic names and the newer aliases.
+    r2_groups = {
+        "account_or_endpoint": ("CLOUDFLARE_R2_ACCOUNT_ID", "R2_ACCOUNT_ID", "R2_ENDPOINT"),
+        "access_key": ("CLOUDFLARE_R2_ACCESS_KEY_ID", "R2_ACCESS_KEY_ID"),
+        "secret_key": ("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "R2_SECRET_ACCESS_KEY"),
+        "bucket": ("CLOUDFLARE_R2_BUCKET", "R2_BUCKET_NAME"),
     }
+    r2_present = {
+        label: any(bool(os.getenv(name, "").strip()) for name in names)
+        for label, names in r2_groups.items()
+    }
+
+    r2_connection = {"tested": False, "available": False}
+    if all(r2_present.values()):
+        try:
+            from video_storage import check_connection
+            r2_connection = {"tested": True, "available": bool(check_connection())}
+        except Exception:
+            # Do not expose provider errors, credentials, endpoint, or bucket details.
+            r2_connection = {"tested": True, "available": False}
 
     return {
         "success": True,
@@ -1640,10 +1648,18 @@ def admin_video_system_check(admin=Depends(require_admin)):
         "r2": {
             "configured": all(r2_present.values()),
             "variables_present": r2_present,
-            "public_url_configured": bool(os.getenv("CLOUDFLARE_R2_PUBLIC_URL", "").strip()),
+            "connection_tested": r2_connection["tested"],
+            "connection_available": r2_connection["available"],
+            "public_url_configured": bool(
+                os.getenv("CLOUDFLARE_R2_PUBLIC_URL", "").strip()
+                or os.getenv("R2_PUBLIC_URL", "").strip()
+            ),
         },
-        "video_engine_ready": bool(ffmpeg and ffprobe and all(r2_present.values())),
-        "note": "Este diagnóstico verifica dependências e presença de variáveis; não testa ainda a escrita/leitura real no bucket R2."
+        "video_engine_ready": bool(
+            ffmpeg and ffprobe and all(r2_present.values())
+            and r2_connection["available"]
+        ),
+        "note": "O diagnóstico testa o acesso ao bucket privado, mas ainda não ativa uploads ou geração para utilizadores."
     }
 
 
