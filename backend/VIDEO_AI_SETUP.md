@@ -17,7 +17,9 @@ O motor não chama Gemini, Veo, serviços de geração de vídeo pagos nem qualq
 
 O ambiente de execução precisa de `ffmpeg` e `ffprobe` instalados no sistema, com suporte a `libx264` e AAC. O ficheiro `apt.txt` contém o pacote `ffmpeg`. Para o Render o reconhecer, confirme que o **Root Directory** do serviço aponta para `backend` (a mesma pasta onde estão `requirements.txt` e `apt.txt`). Depois do deploy, é obrigatório confirmar no log que FFmpeg/FFprobe estão disponíveis; a simples presença do ficheiro não comprova a instalação.
 
-O pacote Python `boto3` já consta nas dependências atuais, mas a configuração e a validação do bucket Cloudflare R2 ainda precisam ser concluídas. Não guardar chaves no GitHub.
+O pacote Python `boto3` já consta nas dependências atuais. Para preparar a integração R2, configurar no Render (Environment) as variáveis `CLOUDFLARE_R2_ACCOUNT_ID`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY` e `CLOUDFLARE_R2_BUCKET`. Opcionalmente, `CLOUDFLARE_R2_PUBLIC_URL` define a base pública de leitura. Não guardar chaves no GitHub.
+
+Foi acrescentado o diagnóstico administrativo `GET /api/admin/video/system-check` (exige JWT de administrador). Depois do deploy, chamar esse endpoint com o token do admin para confirmar a presença de FFmpeg/FFprobe e das variáveis R2. O diagnóstico não escreve nem lê objetos no bucket; esse teste será feito quando o adaptador de armazenamento for integrado.
 
 ## O que falta antes de ativar aos utilizadores
 
