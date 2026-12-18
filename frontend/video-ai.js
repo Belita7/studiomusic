@@ -160,5 +160,29 @@ function watchProject(id){if(pollHandle)clearInterval(pollHandle);pollHandle=set
 async function getVideoUrl(id){const d=await api("/projects/"+id+"/download");return d.download_url;}async function downloadProject(id){try{const url=await getVideoUrl(id);const link=document.createElement("a");link.href=url;link.download="studiomusic-video-"+id+".mp4";document.body.appendChild(link);link.click();link.remove();}catch(e){alert(e.message);}}async function previewProject(id){try{const url=await getVideoUrl(id);const player=$("videoPreviewPlayer");player.src=url;$("videoModal").hidden=false;await player.play().catch(()=>{});}catch(e){alert(e.message);}}$("closeVideo").addEventListener("click",()=>{const player=$("videoPreviewPlayer");player.pause();player.removeAttribute("src");player.load();$("videoModal").hidden=true;});$("videoModal").addEventListener("click",event=>{if(event.target.id==="videoModal")$("closeVideo").click();});
 async function deleteProject(id){if(!confirm("Queres apagar este projecto e os respectivos ficheiros?"))return;try{await api("/projects/"+id,{method:"DELETE"});await loadHistory();}catch(e){alert(e.message);}}
 async function loadHistory(){const box=$("historyList");try{const data=await api("/history");const projects=data.projects||[];if(!projects.length){box.innerHTML='<p class="va-muted">Ainda não tens vídeos. Cria o teu primeiro projecto acima.</p>';return;}box.innerHTML="";projects.forEach(p=>{const item=document.createElement("article");item.className="va-history-item";const info=document.createElement("div");const title=document.createElement("strong");title.textContent=p.title||"Vídeo sem título";const meta=document.createElement("small");meta.textContent=prettyStatus(p.status)+" · "+p.image_count+" imagem(ns) · "+(p.duration_seconds||"—")+" s · expira: "+formatDate(p.expires_at);const status=document.createElement("small");status.className="va-status "+(p.status==="completed"?"completed":p.status==="failed"?"failed":"");status.textContent=p.files_expired?"Ficheiros expirados":(p.error_message||"");info.append(title,meta,status);const actions=document.createElement("div");actions.className="va-actions";if(p.ready_to_download){const play=document.createElement("button");play.textContent="Reproduzir";play.addEventListener("click",()=>previewProject(p.id));actions.appendChild(play);const link=document.createElement("button");link.className="download";link.textContent="Descarregar";link.addEventListener("click",()=>downloadProject(p.id));actions.appendChild(link);}if(["queued","processing"].includes(p.status)){const state=document.createElement("span");state.className="va-muted";state.textContent="A processar...";actions.appendChild(state);}if(!["queued","processing"].includes(p.status)){const del=document.createElement("button");del.textContent="Apagar";del.addEventListener("click",()=>deleteProject(p.id));actions.appendChild(del);}item.append(info,actions);box.appendChild(item);});}catch(e){box.innerHTML='<p class="va-muted">'+e.message+'</p>';}}
-$("refreshHistory").addEventListener("click",loadHistory);
+$("refreshHistory").type="button";
+$("refreshHistory").addEventListener("click",async()=>{
+  const button=$("refreshHistory");
+  if(button.disabled)return;
+  const original=button.innerHTML;
+  button.disabled=true;
+  button.innerHTML='<span class="material-icons">refresh</span> A actualizar...';
+  const box=$("historyList");
+  const previous=box.innerHTML;
+  box.setAttribute("aria-busy","true");
+  try{
+    await loadHistory();
+    const note=document.createElement("p");
+    note.className="va-muted";
+    note.textContent="Histórico actualizado às "+new Date().toLocaleTimeString("pt-PT")+".";
+    box.prepend(note);
+  }catch(error){
+    box.innerHTML=previous;
+    message("Não foi possível actualizar o histórico: "+error.message,true);
+  }finally{
+    box.removeAttribute("aria-busy");
+    button.disabled=false;
+    button.innerHTML=original;
+  }
+});
 (async()=>{if(!token()){location.href="login.html";return;}try{await loadLimits();await loadHistory();}catch(e){message(e.message,true);$("planName").textContent="Indisponível";}})();
