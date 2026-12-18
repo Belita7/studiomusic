@@ -69,6 +69,36 @@ class VideoEngineTests(unittest.TestCase):
         with self.assertRaises(video_engine.VideoEngineError):
             video_engine.validate_inputs([invalid], self.audio)
 
+    @unittest.skipUnless(video_engine.shutil.which("ffmpeg") and video_engine.shutil.which("ffprobe"),
+                         "FFmpeg/FFprobe not installed")
+    def test_real_ffmpeg_output_keeps_audio_and_duration(self):
+        image = self.root / "real-cover.jpg"
+        audio = self.root / "real-song.mp3"
+        output = self.root / "real-video.mp4"
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:d=1",
+            "-frames:v", "1", str(image)
+        ], check=True, capture_output=True, timeout=30)
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-c:a", "libmp3lame", str(audio)
+        ], check=True, capture_output=True, timeout=30)
+
+        video_engine.render_music_video([image], audio, output, resolution="720p")
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(output)
+        ], check=True, capture_output=True, text=True, timeout=30)
+        duration = float(probe.stdout.strip())
+        streams = subprocess.run([
+            "ffprobe", "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name", "-of", "default=noprint_wrappers=1:nokey=1",
+            str(output)
+        ], check=True, capture_output=True, text=True, timeout=30)
+        self.assertGreaterEqual(duration, 1.8)
+        self.assertLessEqual(duration, 2.2)
+        self.assertEqual(streams.stdout.strip(), "aac")
+
 
 if __name__ == "__main__":
     unittest.main()
