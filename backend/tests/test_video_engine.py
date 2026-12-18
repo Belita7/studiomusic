@@ -41,7 +41,7 @@ class VideoEngineTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         ffmpeg = calls[1]
         image_input = ffmpeg.index(str(self.image))
-        self.assertEqual(ffmpeg[image_input - 6:image_input],
+        self.assertEqual(ffmpeg[image_input - 7:image_input],
                          ["-loop", "1", "-framerate", "1", "-t", "1", "-i"])
         self.assertIn("d=50", ffmpeg[ffmpeg.index("-filter_complex") + 1])
         audio_map = ffmpeg.index("-map")
