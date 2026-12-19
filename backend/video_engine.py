@@ -104,23 +104,31 @@ def render_music_video(
         # Feed exactly one still frame to zoompan. At the default 25 fps,
         # using a segment-length input here multiplies the intended output.
         inputs.extend(["-loop", "1", "-framerate", "1", "-t", "1", "-i", str(image)])
+        # Make motion accumulate across every output frame. The previous
+        # increments were too subtle, especially on short scenes and 720p.
+        # "on" is the zoompan output-frame counter (0..d-1).
+        progress = "on/max(d-1,1)"
         if style == "depth3d":
-            zoom = "min(zoom+0.0012,1.18)"
-            pan_x = "iw/2-(iw/zoom/2)"
+            zoom = "1+0.28*on/max(d-1,1)"
+            pan_x = f"(iw-iw/zoom)*{progress}" if index % 2 == 0 else f"(iw-iw/zoom)*(1-{progress})"
+            pan_y = f"(ih-ih/zoom)*(1-{progress})"
         elif style == "promo":
-            zoom = "min(zoom+0.0005,1.08)"
-            pan_x = "iw/2-(iw/zoom/2)"
+            zoom = "1+0.16*on/max(d-1,1)"
+            pan_x = f"(iw-iw/zoom)*(0.25+0.5*{progress})"
+            pan_y = f"(ih-ih/zoom)*0.5"
         elif style == "story":
-            zoom = "min(zoom+0.0009,1.14)"
-            # Alternate framing direction between scenes for a visual-story rhythm.
-            pan_x = "0" if index % 2 else "iw-iw/zoom"
+            zoom = "1+0.22*on/max(d-1,1)"
+            # Alternate left-to-right and right-to-left camera movement.
+            pan_x = f"(iw-iw/zoom)*{progress}" if index % 2 == 0 else f"(iw-iw/zoom)*(1-{progress})"
+            pan_y = f"(ih-ih/zoom)*0.5"
         else:
-            zoom = "min(zoom+0.0008,1.12)"
-            pan_x = "iw/2-(iw/zoom/2)"
+            zoom = "1+0.20*on/max(d-1,1)"
+            pan_x = f"(iw-iw/zoom)*(0.15+0.7*{progress})"
+            pan_y = f"(ih-ih/zoom)*(0.35+0.3*{progress})"
         filters.append(
             f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
             f"crop={width}:{height},zoompan=z='{zoom}':d={frames_per_image}:"
-            f"x='{pan_x}':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
+            f"x='{pan_x}':y='{pan_y}':s={width}x{height}:fps={fps},"
             f"setsar=1,trim=duration={segment_duration:.4f},setpts=PTS-STARTPTS[v{index}]"
         )
     concat_inputs = "".join(f"[v{i}]" for i in range(len(image_paths)))
