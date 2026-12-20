@@ -8,7 +8,7 @@
 - Estados de oportunidade e histórico de actividade.
 - Campanhas em português, inglês e francês, inicialmente em rascunho.
 - Aprovação administrativa obrigatória.
-- Envio SMTP opcional, apenas para contactos com `consent_status=opted_in` e `do_not_contact=false`.
+- Envio opcional pela API transaccional do Brevo (preferencial) ou SMTP, apenas para contactos com `consent_status=opted_in` e `do_not_contact=false`.
 - Uma campanha passa a concluída após a tentativa de envio, evitando reenvio acidental.
 - O envio bloqueia a linha da campanha no PostgreSQL, impedindo duas execuções simultâneas da mesma campanha.
 - O consentimento e o estado de não contactar são novamente verificados e bloqueados por contacto imediatamente antes do envio.
@@ -23,7 +23,15 @@ Não importes listas compradas nem marques consentimento sem uma autorização r
 
 ## Variáveis opcionais de email no Render
 
-Configurar apenas quando existir uma conta de envio autorizada:
+**Brevo (preferencial):** configurar apenas depois de validar o remetente no painel Brevo. A chave API é um segredo e nunca deve ser colocada no GitHub, no frontend ou neste documento.
+
+- `BREVO_API_KEY`: chave API v3 do Brevo.
+- `BREVO_FROM_EMAIL`: endereço de remetente verificado no Brevo.
+- `BREVO_FROM_NAME`: nome apresentado ao destinatário (opcional; predefinição `StudioMusic.AI`).
+
+A aplicação guarda o `messageId` devolvido pelo Brevo na auditoria. O estado `sent` nesta fase significa **aceite pelo Brevo**, não confirmação de chegada à caixa de entrada. A confirmação de entrega, rejeição ou bounce será acrescentada numa etapa própria de webhooks.
+
+**SMTP alternativo:** configurar apenas quando existir uma conta de envio autorizada:
 
 - `SMTP_HOST`: servidor SMTP.
 - `SMTP_PORT`: normalmente 587 para STARTTLS ou 465 para SSL.
@@ -32,7 +40,7 @@ Configurar apenas quando existir uma conta de envio autorizada:
 - `SMTP_FROM`: remetente verificado, por exemplo `StudioMusic.AI <contacto@teudominio>`.
 - `SMTP_USE_SSL`: `true` para SSL directo; caso contrário usa STARTTLS.
 
-Sem `SMTP_HOST` e `SMTP_FROM`, o envio fica desactivado. Nunca guardar credenciais no GitHub nem no frontend.
+O Brevo tem prioridade quando `BREVO_API_KEY` e `BREVO_FROM_EMAIL` estão definidos; caso contrário, a aplicação pode usar SMTP se `SMTP_HOST` e `SMTP_FROM` estiverem definidos. Sem qualquer um destes pares, o envio fica desactivado. Nunca guardar credenciais no GitHub nem no frontend.
 
 ## Endpoints administrativos
 
