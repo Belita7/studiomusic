@@ -393,6 +393,39 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             connection.commit()
         return {"success": True, "sent": sent, "failed": failed, "uncertain": uncertain, "skipped": skipped}
 
+    @router.get("/deliveries")
+    def list_deliveries(status: str = "all", campaign_id: Optional[int] = None,
+                        limit: int = 200, admin=Depends(admin_user)):
+        allowed = {"all", "pending", "sending", "sent", "failed", "unknown", "skipped"}
+        if status not in allowed:
+            raise HTTPException(status_code=400, detail="Estado de entrega inválido.")
+        limit = max(1, min(limit, 500))
+        with get_connection() as connection:
+            counts = connection.execute("""
+                SELECT status, COUNT(*) AS total
+                FROM sales_campaign_deliveries
+                WHERE (? IS NULL OR campaign_id=?)
+                GROUP BY status
+            """, (campaign_id, campaign_id)).fetchall()
+            rows = connection.execute("""
+                SELECT d.id, d.campaign_id, d.lead_id, d.status, d.attempts,
+                       d.last_error, d.created_at, d.updated_at,
+                       l.name AS lead_name, l.email AS lead_email,
+                       c.name AS campaign_name
+                FROM sales_campaign_deliveries d
+                JOIN sales_leads l ON l.id=d.lead_id
+                JOIN sales_campaigns c ON c.id=d.campaign_id
+                WHERE (?='all' OR d.status=?)
+                  AND (? IS NULL OR d.campaign_id=?)
+                ORDER BY d.updated_at DESC, d.id DESC
+                LIMIT ?
+            """, (status, status, campaign_id, campaign_id, limit)).fetchall()
+        totals = {key: 0 for key in ("pending", "sending", "sent", "failed", "unknown", "skipped")}
+        for row in counts:
+            totals[row["status"]] = row["total"]
+        return {"success": True, "totals": totals,
+                "deliveries": [dict(row) for row in rows]}
+
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):
         limit = max(1, min(limit, 300))
