@@ -68,6 +68,20 @@ def init_sales_agent_schema(get_connection):
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_campaign_deliveries (
+                id BIGSERIAL PRIMARY KEY,
+                campaign_id BIGINT NOT NULL REFERENCES sales_campaigns(id) ON DELETE CASCADE,
+                lead_id BIGINT NOT NULL REFERENCES sales_leads(id) ON DELETE CASCADE,
+                status TEXT NOT NULL CHECK (status IN ('pending','sending','sent','failed','unknown','skipped')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (campaign_id, lead_id)
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_deliveries_status ON sales_campaign_deliveries(campaign_id,status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_leads_status ON sales_leads(status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_events_created ON sales_agent_events(created_at DESC)")
         connection.commit()
@@ -240,19 +254,18 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         host = os.getenv("SMTP_HOST")
         sender = os.getenv("SMTP_FROM")
         if not host or not sender:
-            raise HTTPException(status_code=503, detail="Envio ainda não configurado. Configure SMTP_HOST e SMTP_FROM no Render.")
+            raise HTTPException(status_code=503, detail="Envio ainda não configurado.")
 
-        # Lock the campaign row until delivery and completion are committed.
-        # PostgreSQL serializes concurrent send requests for the same campaign.
+        # Reserve this campaign and create one durable delivery row per eligible lead.
+        # A unique key prevents a second request from creating duplicate deliveries.
         with get_connection() as connection:
             campaign = connection.execute(
-                "SELECT * FROM sales_campaigns WHERE id=? FOR UPDATE",
-                (campaign_id,)
+                "SELECT * FROM sales_campaigns WHERE id=? FOR UPDATE", (campaign_id,)
             ).fetchone()
             if not campaign:
                 raise HTTPException(status_code=404, detail="Campanha não encontrada.")
             if campaign["status"] != "approved":
-                raise HTTPException(status_code=409, detail="A campanha precisa de aprovação antes do envio.")
+                raise HTTPException(status_code=409, detail="A campanha precisa de aprovação e não pode estar em envio ou concluída.")
 
             conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'"]
             params = []
@@ -262,73 +275,123 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if campaign["segment"] != "all":
                 conditions.append("segment=?")
                 params.append(campaign["segment"])
-            eligible_count = connection.execute(
-                "SELECT COUNT(*) AS total FROM sales_leads WHERE " + " AND ".join(conditions),
+            leads = connection.execute(
+                "SELECT id FROM sales_leads WHERE " + " AND ".join(conditions) + " ORDER BY id",
                 tuple(params)
-            ).fetchone()["total"]
-            if not eligible_count:
+            ).fetchall()
+            if not leads:
                 raise HTTPException(status_code=409, detail="Não existem contactos elegíveis com consentimento registado.")
 
-            port = int(os.getenv("SMTP_PORT", "587"))
-            username = os.getenv("SMTP_USERNAME", "")
-            password = os.getenv("SMTP_PASSWORD", "")
-            use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
-            sent = 0
-            failures = 0
-            skipped = 0
-            try:
-                smtp = smtplib.SMTP_SSL(host, port, timeout=20) if use_ssl else smtplib.SMTP(host, port, timeout=20)
-                with smtp:
-                    if not use_ssl:
-                        smtp.starttls()
-                    if username:
-                        smtp.login(username, password)
+            reserved = []
+            for lead_ref in leads:
+                row = connection.execute("""
+                    INSERT INTO sales_campaign_deliveries
+                        (campaign_id,lead_id,status)
+                    VALUES (?,?,'pending')
+                    ON CONFLICT (campaign_id,lead_id) DO NOTHING
+                    RETURNING lead_id
+                """, (campaign_id, lead_ref["id"])).fetchone()
+                if row:
+                    reserved.append(row["lead_id"])
+            if not reserved:
+                raise HTTPException(status_code=409, detail="Esta campanha já tem entregas registadas; não será repetida.")
+            connection.execute(
+                "UPDATE sales_campaigns SET status='paused',updated_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), campaign_id)
+            )
+            connection.commit()
 
-                    # Re-check and lock each lead immediately before sending.
-                    # An opt-out update must wait until this transaction ends.
-                    lead_ids = connection.execute(
-                        "SELECT id FROM sales_leads WHERE " + " AND ".join(conditions) + " ORDER BY id",
-                        tuple(params)
-                    ).fetchall()
-                    for lead_ref in lead_ids:
-                        lead = connection.execute(
-                            "SELECT id,name,email FROM sales_leads WHERE id=? AND "
-                            + " AND ".join(conditions) + " FOR UPDATE",
-                            (lead_ref["id"], *params)
-                        ).fetchone()
-                        if not lead:
-                            skipped += 1
-                            continue
+        port = int(os.getenv("SMTP_PORT", "587"))
+        username = os.getenv("SMTP_USERNAME", "")
+        password = os.getenv("SMTP_PASSWORD", "")
+        use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
+        sent = failed = skipped = uncertain = 0
+        smtp = None
+        try:
+            smtp = smtplib.SMTP_SSL(host, port, timeout=20) if use_ssl else smtplib.SMTP(host, port, timeout=20)
+            if not use_ssl:
+                smtp.starttls()
+            if username:
+                smtp.login(username, password)
 
-                        message = EmailMessage()
-                        message["From"] = sender
-                        message["To"] = lead["email"]
-                        message["Subject"] = campaign["subject"]
-                        message["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
-                        message.set_content(campaign["body"] + "\\n\\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.")
-                        try:
-                            smtp.send_message(message)
-                            sent += 1
-                            connection.execute("""
-                                INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
-                                VALUES (?,?, 'email_sent','Email enviado após aprovação e validação actual do consentimento')
-                            """, (lead["id"], campaign_id))
-                        except Exception:
-                            failures += 1
-            except HTTPException:
-                raise
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"Falha na ligação SMTP: {type(exc).__name__}")
+            for lead_id in reserved:
+                # Persist 'sending' before SMTP. If the process dies after SMTP accepts
+                # the message, this state is never retried automatically.
+                with get_connection() as connection:
+                    lead = connection.execute("""
+                        SELECT l.id,l.name,l.email
+                        FROM sales_leads l
+                        JOIN sales_campaign_deliveries d ON d.lead_id=l.id
+                        WHERE d.campaign_id=? AND d.lead_id=? AND d.status='pending'
+                          AND l.consent_status='opted_in' AND l.do_not_contact=FALSE
+                          AND l.status<>'disqualified'
+                        FOR UPDATE OF l,d
+                    """, (campaign_id, lead_id)).fetchone()
+                    if not lead:
+                        connection.execute("""
+                            UPDATE sales_campaign_deliveries
+                            SET status='skipped',last_error='Consentimento removido ou contacto inelegível',updated_at=?
+                            WHERE campaign_id=? AND lead_id=? AND status='pending'
+                        """, (datetime.now(timezone.utc).isoformat(), campaign_id, lead_id))
+                        connection.commit()
+                        skipped += 1
+                        continue
+                    connection.execute("""
+                        UPDATE sales_campaign_deliveries
+                        SET status='sending',attempts=attempts+1,updated_at=?
+                        WHERE campaign_id=? AND lead_id=? AND status='pending'
+                    """, (datetime.now(timezone.utc).isoformat(), campaign_id, lead_id))
+                    connection.commit()
 
+                message = EmailMessage()
+                message["From"] = sender
+                message["To"] = lead["email"]
+                message["Subject"] = campaign["subject"]
+                message["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
+                message.set_content(campaign["body"] + "\\n\\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.")
+                try:
+                    smtp.send_message(message)
+                    delivery_status = "sent"
+                    sent += 1
+                    error_text = ""
+                except Exception as exc:
+                    # SMTP errors can happen after remote acceptance. Never auto-retry.
+                    delivery_status = "unknown"
+                    uncertain += 1
+                    error_text = type(exc).__name__
+                with get_connection() as connection:
+                    connection.execute("""
+                        UPDATE sales_campaign_deliveries
+                        SET status=?,last_error=?,updated_at=?
+                        WHERE campaign_id=? AND lead_id=? AND status='sending'
+                    """, (delivery_status, error_text, datetime.now(timezone.utc).isoformat(), campaign_id, lead_id))
+                    connection.execute("""
+                        INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
+                        VALUES (?,?,?,?)
+                    """, (lead_id, campaign_id,
+                          "email_sent" if delivery_status == "sent" else "email_delivery_uncertain",
+                          "Entrega confirmada pelo SMTP" if delivery_status == "sent" else "Resultado SMTP incerto; reenvio automático bloqueado"))
+                    connection.commit()
+        except Exception as exc:
+            # Pending rows remain reserved and the campaign stays paused for review.
+            raise HTTPException(status_code=502, detail=f"Falha SMTP; campanha bloqueada para revisão: {type(exc).__name__}")
+        finally:
+            if smtp is not None:
+                try:
+                    smtp.quit()
+                except Exception:
+                    pass
+
+        with get_connection() as connection:
             connection.execute("""
-                UPDATE sales_campaigns SET sent_count=sent_count+?, status='completed', updated_at=? WHERE id=?
+                UPDATE sales_campaigns SET sent_count=sent_count+?,status='completed',updated_at=? WHERE id=?
             """, (sent, datetime.now(timezone.utc).isoformat(), campaign_id))
             connection.execute("""
                 INSERT INTO sales_agent_events (campaign_id,event_type,details)
                 VALUES (?,'campaign_send_finished',?)
-            """, (campaign_id, f"Enviados: {sent}; falhas: {failures}; ignorados por alteração de elegibilidade: {skipped}"))
+            """, (campaign_id, f"Enviados: {sent}; falhas incertas: {uncertain}; ignorados: {skipped}; falhas: {failed}"))
             connection.commit()
-        return {"success": True, "sent": sent, "failed": failures, "skipped": skipped}
+        return {"success": True, "sent": sent, "failed": failed, "uncertain": uncertain, "skipped": skipped}
 
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):
