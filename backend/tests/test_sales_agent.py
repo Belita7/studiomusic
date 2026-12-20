@@ -73,7 +73,6 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn("SET status='unknown'", body)
         self.assertIn("campaign_send_interrupted", body)
 
-
     def test_delivery_audit_endpoint_is_admin_only_and_filters_states(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -113,10 +112,6 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn('"consent_status=\'opted_in\'"', source)
         self.assertIn('"do_not_contact=FALSE"', source)
         self.assertIn('"status<>\'disqualified\'"', source)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class FakeCursor:
@@ -182,7 +177,10 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
         sql = " ".join(statement for statement, _ in connection.statements)
         self.assertIn("FOR UPDATE", sql)
         self.assertIn("status='unknown'", sql)
-        self.assertIn("delivery_manually_reviewed", sql)
+        audit_params = [params for statement, params in connection.statements
+                        if "INSERT INTO sales_agent_events" in statement]
+        self.assertEqual(len(audit_params), 1)
+        self.assertIn("delivery_manually_reviewed", audit_params[0])
 
     def test_review_route_rejects_active_or_resolved_delivery(self):
         from fastapi import HTTPException
@@ -223,3 +221,7 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
             with self.subTest(outcome=outcome, reason_length=len(reason)):
                 with self.assertRaises(ValidationError):
                     DeliveryReview(outcome=outcome, reason=reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
