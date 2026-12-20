@@ -4,14 +4,44 @@ Outbound delivery is deliberately disabled until SMTP settings are configured.
 Only opted-in leads are eligible for delivery; do-not-contact always wins.
 """
 import os
+import json
 import smtplib
+import urllib.request
 from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+def _brevo_configured():
+    return bool(os.getenv('BREVO_API_KEY') and os.getenv('BREVO_FROM_EMAIL'))
 
+def _smtp_configured():
+    return bool(os.getenv('SMTP_HOST') and os.getenv('SMTP_FROM'))
+
+def _delivery_configured():
+    return _brevo_configured() or _smtp_configured()
+
+def _send_brevo_email(to_email, to_name, subject, body):
+    """Submit one transactional email to Brevo and return its message ID."""
+    payload = {
+        'sender': {'name': os.getenv('BREVO_FROM_NAME', 'StudioMusic.AI'), 'email': os.getenv('BREVO_FROM_EMAIL', '')},
+        'to': [{'email': to_email, 'name': to_name}],
+        'subject': subject,
+        'textContent': body + "\n\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.",
+    }
+    request = urllib.request.Request(
+        'https://api.brevo.com/v3/smtp/email',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={'accept': 'application/json', 'api-key': os.getenv('BREVO_API_KEY', ''), 'content-type': 'application/json'},
+        method='POST',
+    )
+    with urllib.request.urlopen(request, timeout=25) as response:
+        result = json.loads(response.read().decode('utf-8') or '{}')
+    message_id = result.get('messageId')
+    if not message_id:
+        raise RuntimeError('Brevo não devolveu um identificador de mensagem.')
+    return str(message_id)
 
 def init_sales_agent_schema(get_connection):
     with get_connection() as connection:
@@ -81,6 +111,7 @@ def init_sales_agent_schema(get_connection):
                 UNIQUE (campaign_id, lead_id)
             )
         """)
+        connection.execute("ALTER TABLE sales_campaign_deliveries ADD COLUMN IF NOT EXISTS provider_message_id TEXT NOT NULL DEFAULT ''")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_deliveries_status ON sales_campaign_deliveries(campaign_id,status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_leads_status ON sales_leads(status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_events_created ON sales_agent_events(created_at DESC)")
@@ -146,7 +177,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 FROM sales_campaigns
             """).fetchone()
         return {"success": True, "leads": dict(leads), "campaigns": dict(campaigns),
-                "delivery_configured": bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))}
+                "delivery_configured": _delivery_configured(),
+                "delivery_provider": "brevo" if _brevo_configured() else ("smtp" if _smtp_configured() else None)}
 
     @router.get("/leads")
     def list_leads(q: str = "", status: str = "all", limit: int = 200, admin=Depends(admin_user)):
@@ -252,14 +284,15 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 VALUES (?,'campaign_approved','Aprovada pelo administrador')
             """, (campaign_id,))
             connection.commit()
-        return {"success": True, "status": "approved", "delivery_enabled": bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))}
+        return {"success": True, "status": "approved", "delivery_enabled": _delivery_configured()}
 
     @router.post("/campaigns/{campaign_id}/send")
     def send_campaign(campaign_id: int, admin=Depends(admin_user)):
+        provider = "brevo" if _brevo_configured() else ("smtp" if _smtp_configured() else None)
+        if not provider:
+            raise HTTPException(status_code=503, detail="Configure BREVO_API_KEY e BREVO_FROM_EMAIL, ou SMTP_HOST e SMTP_FROM.")
+        sender = os.getenv("BREVO_FROM_EMAIL") if provider == "brevo" else os.getenv("SMTP_FROM")
         host = os.getenv("SMTP_HOST")
-        sender = os.getenv("SMTP_FROM")
-        if not host or not sender:
-            raise HTTPException(status_code=503, detail="Envio ainda não configurado.")
 
         # Reserve this campaign and create one durable delivery row per eligible lead.
         # A unique key prevents a second request from creating duplicate deliveries.
@@ -306,18 +339,19 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             )
             connection.commit()
 
-        port = int(os.getenv("SMTP_PORT", "587"))
-        username = os.getenv("SMTP_USERNAME", "")
-        password = os.getenv("SMTP_PASSWORD", "")
-        use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
         sent = failed = skipped = uncertain = 0
         smtp = None
         try:
-            smtp = smtplib.SMTP_SSL(host, port, timeout=20) if use_ssl else smtplib.SMTP(host, port, timeout=20)
-            if not use_ssl:
-                smtp.starttls()
-            if username:
-                smtp.login(username, password)
+            if provider == "smtp":
+                port = int(os.getenv("SMTP_PORT", "587"))
+                username = os.getenv("SMTP_USERNAME", "")
+                password = os.getenv("SMTP_PASSWORD", "")
+                use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
+                smtp = smtplib.SMTP_SSL(host, port, timeout=20) if use_ssl else smtplib.SMTP(host, port, timeout=20)
+                if not use_ssl:
+                    smtp.starttls()
+                if username:
+                    smtp.login(username, password)
 
             for lead_id in reserved:
                 # Persist 'sending' before SMTP. If the process dies after SMTP accepts
@@ -355,7 +389,11 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 message["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
                 message.set_content(campaign["body"] + "\\n\\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.")
                 try:
-                    smtp.send_message(message)
+                    if provider == "brevo":
+                        provider_message_id = _send_brevo_email(lead["email"], lead["name"], campaign["subject"], campaign["body"])
+                    else:
+                        smtp.send_message(message)
+                        provider_message_id = ""
                     delivery_status = "sent"
                     sent += 1
                     error_text = ""
@@ -367,15 +405,15 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 with get_connection() as connection:
                     connection.execute("""
                         UPDATE sales_campaign_deliveries
-                        SET status=?,last_error=?,updated_at=?
+                        SET status=?,provider_message_id=?,last_error=?,updated_at=?
                         WHERE campaign_id=? AND lead_id=? AND status='sending'
-                    """, (delivery_status, error_text, datetime.now(timezone.utc).isoformat(), campaign_id, lead_id))
+                    """, (delivery_status, provider_message_id, error_text, datetime.now(timezone.utc).isoformat(), campaign_id, lead_id))
                     connection.execute("""
                         INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
                         VALUES (?,?,?,?)
                     """, (lead_id, campaign_id,
                           "email_sent" if delivery_status == "sent" else "email_delivery_uncertain",
-                          "Entrega confirmada pelo SMTP" if delivery_status == "sent" else "Resultado SMTP incerto; reenvio automático bloqueado"))
+                          ("Aceite pelo Brevo; confirmação de entrega depende do webhook." if provider == "brevo" else "Aceite pelo servidor SMTP") if delivery_status == "sent" else "Resultado do fornecedor incerto; reenvio automático bloqueado"))
                     connection.commit()
         except Exception as exc:
             # Pending means SMTP was never called for that lead: mark it failed.
@@ -415,7 +453,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 VALUES (?,'campaign_send_finished',?)
             """, (campaign_id, f"Enviados: {sent}; falhas incertas: {uncertain}; ignorados: {skipped}; falhas: {failed}"))
             connection.commit()
-        return {"success": True, "sent": sent, "failed": failed, "uncertain": uncertain, "skipped": skipped}
+        return {"success": True, "provider": provider, "sent": sent, "failed": failed, "uncertain": uncertain, "skipped": skipped}
 
     @router.get("/deliveries")
     def list_deliveries(status: str = "all", campaign_id: Optional[int] = None,
@@ -442,7 +480,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             ).fetchall()
             rows = connection.execute("""
                 SELECT d.id, d.campaign_id, d.lead_id, d.status, d.attempts,
-                       d.last_error, d.created_at, d.updated_at,
+                       d.provider_message_id, d.last_error, d.created_at, d.updated_at,
                        l.name AS lead_name, l.email AS lead_email,
                        c.name AS campaign_name
                 FROM sales_campaign_deliveries d
