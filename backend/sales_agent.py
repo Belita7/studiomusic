@@ -9,6 +9,7 @@ import smtplib
 import urllib.request
 import urllib.error
 import logging
+from urllib.parse import urlparse
 from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Optional
@@ -649,9 +650,14 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     continue
                 if website and not website.startswith(("https://", "http://")):
                     website = ""
-                if not source_url.startswith(("https://", "http://")) or source_url.rstrip("/") not in verified_sources:
+                source_host = urlparse(source_url).hostname if source_url.startswith(("https://", "http://")) else None
+                if not source_host or source_host not in verified_source_hosts:
                     continue
-                score = max(0, min(100, int(item.get("fit_score") or 0)))
+                source_url = next((url for url in verified_source_urls if urlparse(url).hostname == source_host), source_url)
+                try:
+                    score = max(0, min(100, int(item.get("fit_score") or 0)))
+                except (TypeError, ValueError):
+                    score = 0
                 profile_type = "professional" if segment == "artist_professional" else ("amateur" if segment == "artist_amateur" else "organization")
                 cur = connection.execute("""
                     INSERT INTO sales_prospects
