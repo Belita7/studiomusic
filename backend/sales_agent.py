@@ -1,0 +1,318 @@
+"""StudioMusic AI Sales Agent — CRM and campaign approval MVP.
+
+Outbound delivery is deliberately disabled until SMTP settings are configured.
+Only opted-in leads are eligible for delivery; do-not-contact always wins.
+"""
+import os
+import smtplib
+from email.message import EmailMessage
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
+
+
+def init_sales_agent_schema(get_connection):
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_leads (
+                id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                company TEXT NOT NULL DEFAULT '',
+                country TEXT NOT NULL DEFAULT '',
+                market TEXT NOT NULL DEFAULT 'angola',
+                segment TEXT NOT NULL DEFAULT 'artist',
+                source TEXT NOT NULL DEFAULT 'manual',
+                website TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                consent_status TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK (consent_status IN ('unknown','opted_in','opted_out')),
+                do_not_contact BOOLEAN NOT NULL DEFAULT FALSE,
+                status TEXT NOT NULL DEFAULT 'new'
+                    CHECK (status IN ('new','qualified','contacted','interested','customer','disqualified')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_leads_email_lower
+            ON sales_leads (LOWER(email))
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_campaigns (
+                id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                market TEXT NOT NULL DEFAULT 'both',
+                segment TEXT NOT NULL DEFAULT 'all',
+                language TEXT NOT NULL DEFAULT 'pt',
+                subject TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft','approved','paused','completed')),
+                approved_by BIGINT,
+                approved_at TIMESTAMPTZ,
+                sent_count INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_agent_events (
+                id BIGSERIAL PRIMARY KEY,
+                lead_id BIGINT REFERENCES sales_leads(id) ON DELETE SET NULL,
+                campaign_id BIGINT REFERENCES sales_campaigns(id) ON DELETE SET NULL,
+                event_type TEXT NOT NULL,
+                details TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_leads_status ON sales_leads(status)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_events_created ON sales_agent_events(created_at DESC)")
+        connection.commit()
+
+
+class LeadCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    company: str = Field(default="", max_length=160)
+    country: str = Field(default="", max_length=100)
+    market: str = Field(default="angola", pattern="^(angola|international)$")
+    segment: str = Field(default="artist", pattern="^(artist|studio|agency|business|promoter|other)$")
+    source: str = Field(default="manual", max_length=80)
+    website: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=3000)
+    consent_status: str = Field(default="unknown", pattern="^(unknown|opted_in|opted_out)$")
+
+
+class LeadUpdate(BaseModel):
+    status: Optional[str] = Field(default=None, pattern="^(new|qualified|contacted|interested|customer|disqualified)$")
+    consent_status: Optional[str] = Field(default=None, pattern="^(unknown|opted_in|opted_out)$")
+    do_not_contact: Optional[bool] = None
+    notes: Optional[str] = Field(default=None, max_length=3000)
+
+
+class CampaignCreate(BaseModel):
+    name: str = Field(min_length=3, max_length=160)
+    market: str = Field(default="both", pattern="^(angola|international|both)$")
+    segment: str = Field(default="all", pattern="^(all|artist|studio|agency|business|promoter|other)$")
+    language: str = Field(default="pt", pattern="^(pt|en|fr)$")
+    subject: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=12000)
+
+
+def build_sales_agent_router(get_connection, get_current_user, require_admin):
+    router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
+
+    def admin_user(user=Depends(require_admin)):
+        return user
+
+    @router.get("/overview")
+    def overview(admin=Depends(admin_user)):
+        with get_connection() as connection:
+            leads = connection.execute("""
+                SELECT COUNT(*) AS total,
+                       COUNT(*) FILTER (WHERE status='new') AS new_count,
+                       COUNT(*) FILTER (WHERE status='interested') AS interested,
+                       COUNT(*) FILTER (WHERE status='customer') AS customers,
+                       COUNT(*) FILTER (WHERE consent_status='opted_in' AND do_not_contact=FALSE) AS eligible
+                FROM sales_leads
+            """).fetchone()
+            campaigns = connection.execute("""
+                SELECT COUNT(*) AS total,
+                       COUNT(*) FILTER (WHERE status='draft') AS drafts,
+                       COUNT(*) FILTER (WHERE status='approved') AS approved,
+                       COALESCE(SUM(sent_count),0) AS sent
+                FROM sales_campaigns
+            """).fetchone()
+        return {"success": True, "leads": dict(leads), "campaigns": dict(campaigns),
+                "delivery_configured": bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))}
+
+    @router.get("/leads")
+    def list_leads(q: str = "", status: str = "all", limit: int = 200, admin=Depends(admin_user)):
+        limit = max(1, min(limit, 500))
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT * FROM sales_leads
+                WHERE (?='' OR LOWER(name || ' ' || email || ' ' || company || ' ' || country) LIKE '%' || LOWER(?) || '%')
+                  AND (?='all' OR status=?)
+                ORDER BY created_at DESC LIMIT ?
+            """, (q.strip(), q.strip(), status, status, limit)).fetchall()
+        return {"success": True, "leads": [dict(row) for row in rows]}
+
+    @router.post("/leads")
+    def create_lead(data: LeadCreate, admin=Depends(admin_user)):
+        email = str(data.email).strip().lower()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with get_connection() as connection:
+                cur = connection.execute("""
+                    INSERT INTO sales_leads
+                    (name,email,company,country,market,segment,source,website,notes,consent_status,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                    RETURNING id
+                """, (data.name.strip(), email, data.company.strip(), data.country.strip(),
+                      data.market, data.segment, data.source.strip(), data.website.strip(),
+                      data.notes.strip(), data.consent_status, now, now))
+                lead_id = cur.fetchone()["id"]
+                connection.execute("""
+                    INSERT INTO sales_agent_events (lead_id,event_type,details)
+                    VALUES (?,'lead_created','Contacto adicionado manualmente')
+                """, (lead_id,))
+                connection.commit()
+        except Exception as exc:
+            if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+                raise HTTPException(status_code=409, detail="Já existe um contacto com este email.")
+            raise
+        return {"success": True, "lead_id": lead_id}
+
+    @router.patch("/leads/{lead_id}")
+    def update_lead(lead_id: int, data: LeadUpdate, admin=Depends(admin_user)):
+        changes = data.model_dump(exclude_unset=True)
+        if not changes:
+            raise HTTPException(status_code=400, detail="Nenhuma alteração indicada.")
+        fields = []
+        values = []
+        for key, value in changes.items():
+            fields.append(f"{key}=?")
+            values.append(value)
+        fields.append("updated_at=?")
+        values.extend([datetime.now(timezone.utc).isoformat(), lead_id])
+        with get_connection() as connection:
+            cur = connection.execute(f"UPDATE sales_leads SET {', '.join(fields)} WHERE id=?", tuple(values))
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Contacto não encontrado.")
+            connection.execute("""
+                INSERT INTO sales_agent_events (lead_id,event_type,details)
+                VALUES (?, 'lead_updated', ?)
+            """, (lead_id, ", ".join(changes.keys())))
+            connection.commit()
+        return {"success": True}
+
+    @router.get("/campaigns")
+    def list_campaigns(admin=Depends(admin_user)):
+        with get_connection() as connection:
+            rows = connection.execute("SELECT * FROM sales_campaigns ORDER BY created_at DESC").fetchall()
+        return {"success": True, "campaigns": [dict(row) for row in rows]}
+
+    @router.post("/campaigns")
+    def create_campaign(data: CampaignCreate, admin=Depends(admin_user)):
+        now = datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            cur = connection.execute("""
+                INSERT INTO sales_campaigns (name,market,segment,language,subject,body,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?) RETURNING id
+            """, (data.name.strip(), data.market, data.segment, data.language,
+                  data.subject.strip(), data.body.strip(), now, now))
+            campaign_id = cur.fetchone()["id"]
+            connection.execute("""
+                INSERT INTO sales_agent_events (campaign_id,event_type,details)
+                VALUES (?,'campaign_created','Campanha criada como rascunho')
+            """, (campaign_id,))
+            connection.commit()
+        return {"success": True, "campaign_id": campaign_id, "status": "draft"}
+
+    @router.post("/campaigns/{campaign_id}/approve")
+    def approve_campaign(campaign_id: int, admin=Depends(admin_user)):
+        now = datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            row = connection.execute("SELECT * FROM sales_campaigns WHERE id=?", (campaign_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Campanha não encontrada.")
+            if not row["subject"].strip() or not row["body"].strip():
+                raise HTTPException(status_code=400, detail="A campanha precisa de assunto e mensagem.")
+            connection.execute("""
+                UPDATE sales_campaigns SET status='approved', approved_by=?, approved_at=?, updated_at=?
+                WHERE id=?
+            """, (admin["id"], now, now, campaign_id))
+            connection.execute("""
+                INSERT INTO sales_agent_events (campaign_id,event_type,details)
+                VALUES (?,'campaign_approved','Aprovada pelo administrador')
+            """, (campaign_id,))
+            connection.commit()
+        return {"success": True, "status": "approved", "delivery_enabled": bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM"))}
+
+    @router.post("/campaigns/{campaign_id}/send")
+    def send_campaign(campaign_id: int, admin=Depends(admin_user)):
+        host = os.getenv("SMTP_HOST")
+        sender = os.getenv("SMTP_FROM")
+        if not host or not sender:
+            raise HTTPException(status_code=503, detail="Envio ainda não configurado. Configure SMTP_HOST e SMTP_FROM no Render.")
+        with get_connection() as connection:
+            campaign = connection.execute("SELECT * FROM sales_campaigns WHERE id=?", (campaign_id,)).fetchone()
+            if not campaign:
+                raise HTTPException(status_code=404, detail="Campanha não encontrada.")
+            if campaign["status"] != "approved":
+                raise HTTPException(status_code=409, detail="A campanha precisa de aprovação antes do envio.")
+            conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'"]
+            params = []
+            if campaign["market"] != "both":
+                conditions.append("market=?")
+                params.append(campaign["market"])
+            if campaign["segment"] != "all":
+                conditions.append("segment=?")
+                params.append(campaign["segment"])
+            leads = connection.execute(
+                "SELECT id,name,email FROM sales_leads WHERE " + " AND ".join(conditions) + " ORDER BY id",
+                tuple(params)
+            ).fetchall()
+        if not leads:
+            raise HTTPException(status_code=409, detail="Não existem contactos elegíveis com consentimento registado.")
+        port = int(os.getenv("SMTP_PORT", "587"))
+        username = os.getenv("SMTP_USERNAME", "")
+        password = os.getenv("SMTP_PASSWORD", "")
+        use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
+        sent = 0
+        failures = 0
+        try:
+            smtp = smtplib.SMTP_SSL(host, port, timeout=20) if use_ssl else smtplib.SMTP(host, port, timeout=20)
+            with smtp:
+                if not use_ssl:
+                    smtp.starttls()
+                if username:
+                    smtp.login(username, password)
+                for lead in leads:
+                    message = EmailMessage()
+                    message["From"] = sender
+                    message["To"] = lead["email"]
+                    message["Subject"] = campaign["subject"]
+                    message["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
+                    message.set_content(campaign["body"] + "\n\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.")
+                    try:
+                        smtp.send_message(message)
+                        sent += 1
+                        with get_connection() as connection:
+                            connection.execute("""
+                                INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
+                                VALUES (?,?, 'email_sent','Email enviado após aprovação')
+                            """, (lead["id"], campaign_id))
+                    except Exception:
+                        failures += 1
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Falha na ligação SMTP: {type(exc).__name__}")
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE sales_campaigns SET sent_count=sent_count+?, updated_at=? WHERE id=?
+            """, (sent, datetime.now(timezone.utc).isoformat(), campaign_id))
+            connection.execute("""
+                INSERT INTO sales_agent_events (campaign_id,event_type,details)
+                VALUES (?,'campaign_send_finished',?)
+            """, (campaign_id, f"Enviados: {sent}; falhas: {failures}"))
+            connection.commit()
+        return {"success": True, "sent": sent, "failed": failures}
+
+    @router.get("/events")
+    def list_events(limit: int = 100, admin=Depends(admin_user)):
+        limit = max(1, min(limit, 300))
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT e.*, l.name AS lead_name, c.name AS campaign_name
+                FROM sales_agent_events e
+                LEFT JOIN sales_leads l ON l.id=e.lead_id
+                LEFT JOIN sales_campaigns c ON c.id=e.campaign_id
+                ORDER BY e.created_at DESC LIMIT ?
+            """, (limit,)).fetchall()
+        return {"success": True, "events": [dict(row) for row in rows]}
+
+    return router
