@@ -75,7 +75,7 @@ def init_sales_agent_schema(get_connection):
 
 class LeadCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    email: str = Field(min_length=5, max_length=254, pattern=r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+    email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     company: str = Field(default="", max_length=160)
     country: str = Field(default="", max_length=100)
     market: str = Field(default="angola", pattern="^(angola|international)$")
