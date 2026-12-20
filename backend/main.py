@@ -149,6 +149,8 @@ from database import (
     get_community_song_views,
     get_user_community_views
 )
+
+from sales_agent import init_sales_agent_schema, build_sales_agent_router
 # ============================================================
 #2.CONFIGURAÇÃO
 # ============================================================
@@ -994,6 +996,9 @@ def require_admin(
         )
 
     return user
+
+
+app.include_router(build_sales_agent_router(get_connection, get_current_user, require_admin))
 
 
 # ============================================================
@@ -7112,6 +7117,7 @@ async def startup_event():
     global _notification_cleanup_task
 
     init_database()
+    init_sales_agent_schema(get_connection)
     ensure_video_ai_schema()
     add_cover_column()
     add_public_column()
