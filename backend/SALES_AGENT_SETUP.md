@@ -10,6 +10,10 @@
 - Aprovação administrativa obrigatória.
 - Envio SMTP opcional, apenas para contactos com `consent_status=opted_in` e `do_not_contact=false`.
 - Uma campanha passa a concluída após a tentativa de envio, evitando reenvio acidental.
+- O envio bloqueia a linha da campanha no PostgreSQL, impedindo duas execuções simultâneas da mesma campanha.
+- O consentimento e o estado de não contactar são novamente verificados e bloqueados por contacto imediatamente antes do envio.
+
+**Limite importante:** se o processo ou a ligação cair depois de o servidor SMTP aceitar uma mensagem, mas antes de a transacção da base de dados ser confirmada, essa mensagem pode voltar a ser enviada numa tentativa posterior. Esta versão reduz duplicações concorrentes, mas ainda não garante entrega exactamente uma vez. Para essa garantia será necessária uma fila/outbox de entregas por contacto, com identificador único e recuperação própria.
 
 ## Segurança e autonomia
 
