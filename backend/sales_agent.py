@@ -12,7 +12,7 @@ import logging
 from urllib.parse import urlparse
 from email.message import EmailMessage
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -151,7 +151,7 @@ def init_sales_agent_schema(get_connection):
 class ProspectSearchRequest(BaseModel):
     market: str = Field(default="angola", pattern="^(angola|international)$")
     country: str = Field(default="", max_length=100)
-    segments: list[str] = Field(default_factory=lambda: ["studio", "agency", "artist_professional", "artist_amateur"], max_length=4)
+    segments: list[Literal["studio", "agency", "artist_professional", "artist_amateur"]] = Field(default_factory=lambda: ["studio", "agency", "artist_professional", "artist_amateur"], max_length=4)
     limit: int = Field(default=10, ge=1, le=20)
 
 
