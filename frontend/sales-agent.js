@@ -7,8 +7,10 @@ function toast(msg){const el=$("toast");el.textContent=msg;el.classList.add("sho
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{Authorization:"Bearer "+token(),...(opts.body?{"Content-Type":"application/json"}:{}),...(opts.headers||{})}});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{}if(!r.ok)throw new Error(d.detail||("Erro HTTP "+r.status));return d}
 function date(v){return v?new Date(v).toLocaleString("pt-PT"):"—"}
 async function load(){
- if(!token()){location.href="login.html";return}
- const me=await api("/auth/me");if(!me.user?.is_admin){document.body.innerHTML="<main><h2>Acesso reservado ao administrador.</h2><a href='index.html'>Voltar</a></main>";return}
+ if(!token()){location.replace("admin.html");return}
+ const response=await api("/auth/me");
+ const user=response?.user||response;
+ if(!user?.is_admin){document.body.innerHTML="<main><h2>Acesso reservado ao administrador.</h2><a href='admin.html'>Voltar ao painel administrativo</a></main>";return}
  const [o,l,c,e]=await Promise.all([api("/api/admin/sales-agent/overview"),api("/api/admin/sales-agent/leads"),api("/api/admin/sales-agent/campaigns"),api("/api/admin/sales-agent/events")]);
  $("leadTotal").textContent=o.leads.total;$("leadNew").textContent=o.leads.new_count;$("leadInterested").textContent=o.leads.interested;$("leadCustomers").textContent=o.leads.customers;$("leadEligible").textContent=o.leads.eligible;$("emailsSent").textContent=o.campaigns.sent;
  $("deliveryStatus").textContent=o.delivery_configured?"Serviço de email detectado. O envio continua condicionado à aprovação e aos consentimentos.":"Envio desactivado: falta configurar SMTP_HOST e SMTP_FROM no Render.";
@@ -25,4 +27,4 @@ function renderCampaigns(items){$("campaignsTable").innerHTML=items.length?items
 $("leadForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/leads",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Contacto guardado.");load()}catch(e){toast(e.message)}};
 $("campaignForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/campaigns",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Campanha guardada como rascunho.");load()}catch(e){toast(e.message)}};
 $("refreshBtn").onclick=()=>load().catch(e=>toast(e.message));$("leadSearch").oninput=()=>load().catch(e=>toast(e.message));
-load().catch(e=>{toast(e.message);if(/autenticação|token/i.test(e.message))location.href="login.html"});
+load().catch(e=>{toast(e.message);if(/autenticação|token|credenciais/i.test(e.message))location.replace("admin.html")});
