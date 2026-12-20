@@ -1,5 +1,16 @@
 # StudioMusic AI Sales Agent — configuração
 
+## Prospecção Inteligente (nova etapa)
+
+- Pesquisa on-demand com Gemini `gemini-2.5-flash-lite` e Google Search grounding, usando `GEMINI_API_KEY` já usada pelos recursos Gemini do backend.
+- Segmentos: estúdios de gravação, agências de publicidade, músicos profissionais e músicos amadores; mercados Angola e internacional.
+- Guarda nome, segmento, país, website/perfil público, URL de fonte, resumo e pontuação de adequação.
+- Deduplicação por nome, segmento e país; revisão administrativa aprovar/rejeitar.
+- A pesquisa não recolhe emails e não cria consentimento. Aprovar uma oportunidade não a torna elegível para campanhas nem envia mensagens.
+- A resposta só é guardada quando a URL de fonte corresponde a uma fonte devolvida pelo Google Search grounding.
+
+Endpoints adicionais: `POST /api/admin/sales-agent/prospecting/search`, `GET /api/admin/sales-agent/prospecting`, `PATCH /api/admin/sales-agent/prospecting/{id}`.
+
 ## O que esta primeira versão disponibiliza
 
 - CRM comercial separado dos dados de utilizadores e músicas.
@@ -20,6 +31,10 @@
 A aprovação de uma campanha não envia mensagens. O envio exige uma acção explícita no painel e configuração SMTP. Não existe recolha automática de emails, scraping, agendamento ou resposta autónoma nesta primeira entrega. Estas capacidades serão adicionadas depois de testar a qualidade dos contactos e das mensagens.
 
 Não importes listas compradas nem marques consentimento sem uma autorização real. Regista pedidos de remoção como opt-out e respeita-os.
+
+## Variáveis no Render
+
+A prospecção inteligente usa `GEMINI_API_KEY`. O modelo está fixado em `gemini-2.5-flash-lite` e a pesquisa usa Google Search grounding. Não é necessária uma nova chave se a variável Gemini já estiver configurada para o Video AI. A quota e disponibilidade dependem do projecto Google.
 
 ## Variáveis opcionais de email no Render
 

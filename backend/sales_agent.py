@@ -7,12 +7,17 @@ import os
 import json
 import smtplib
 import urllib.request
+import urllib.error
+import logging
+from urllib.parse import urlparse
 from email.message import EmailMessage
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 def _brevo_configured():
@@ -117,8 +122,41 @@ def init_sales_agent_schema(get_connection):
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_deliveries_status ON sales_campaign_deliveries(campaign_id,status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_leads_status ON sales_leads(status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_events_created ON sales_agent_events(created_at DESC)")
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_prospects (
+                id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                segment TEXT NOT NULL,
+                country TEXT NOT NULL DEFAULT '',
+                website TEXT NOT NULL DEFAULT '',
+                source_url TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                fit_score INTEGER NOT NULL DEFAULT 0 CHECK (fit_score BETWEEN 0 AND 100),
+                profile_type TEXT NOT NULL DEFAULT '',
+                search_query TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','approved','rejected')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_prospects_identity
+            ON sales_prospects (LOWER(name), segment, LOWER(country))
+        """)
         connection.commit()
 
+
+
+class ProspectSearchRequest(BaseModel):
+    market: str = Field(default="angola", pattern="^(angola|international)$")
+    country: str = Field(default="", max_length=100)
+    segments: list[Literal["studio", "agency", "artist_professional", "artist_amateur"]] = Field(default_factory=lambda: ["studio", "agency", "artist_professional", "artist_amateur"], max_length=4)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class ProspectReview(BaseModel):
+    status: str = Field(pattern="^(approved|rejected)$")
 
 class LeadCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
@@ -532,6 +570,142 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                   ". Administrador: " + str(admin.get("id", "admin"))))
             connection.commit()
         return {"success": True, "delivery_id": delivery_id, "status": data.outcome}
+
+
+    @router.post("/prospecting/search")
+    def search_prospects(data: ProspectSearchRequest, admin=Depends(admin_user)):
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(status_code=503, detail="A pesquisa inteligente precisa da variável GEMINI_API_KEY no Render. Nenhuma pesquisa foi executada.")
+        segments = list(dict.fromkeys(data.segments))
+        if not segments:
+            raise HTTPException(status_code=400, detail="Selecciona pelo menos um segmento.")
+        segment_labels = {
+            "studio": "estúdios de gravação e produtores musicais",
+            "agency": "agências de publicidade e comunicação",
+            "artist_professional": "músicos profissionais, artistas com actividade pública, lançamentos ou actuações",
+            "artist_amateur": "músicos amadores, independentes ou em início de carreira"
+        }
+        if any(x not in segment_labels for x in segments):
+            raise HTTPException(status_code=400, detail="Um dos segmentos seleccionados é inválido.")
+        wanted = ", ".join(segment_labels[x] for x in segments)
+        market = "Angola" if data.market == "angola" else "mercado internacional"
+        place = data.country.strip() or ("Angola" if data.market == "angola" else "vários países")
+        prompt = (
+            "És um analista de prospecção B2B para StudioMusic.AI, uma plataforma de criação musical com IA. "
+            "Usa a pesquisa Google para encontrar potenciais clientes reais e verificáveis. "
+            f"Mercado: {market}. País/região prioritária: {place}. Segmentos: {wanted}. "
+            "Devolve até " + str(data.limit) + " resultados distintos, com prioridade a Angola quando o mercado for Angola. "
+            "Inclui apenas organizações, estúdios ou músicos com presença pública verificável. "
+            "Não inventes nomes, websites, emails, números, cargos nem factos. Não recolhas nem infiras emails. "
+            "Para músicos, distingue explicitamente profile_type 'professional' ou 'amateur'; para estúdios/agências usa 'organization'. "
+            "Explica em português, em 1-2 frases, porque poderá beneficiar do StudioMusic.AI. "
+            "Cada resultado deve incluir name, segment (studio|agency|artist_professional|artist_amateur), "
+            "country, website (URL oficial ou perfil público), source_url (URL da fonte que sustenta o resultado), "
+            "summary e fit_score (0-100). Se não encontrares fonte verificável, omite o resultado. "
+            "Responde apenas com JSON válido no formato {\"results\":[...]}; não incluas emails."
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0.2}
+        }
+        request = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            method="POST"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            candidate = (result.get("candidates") or [{}])[0]
+            parts = (candidate.get("content") or {}).get("parts") or []
+            raw = next((p.get("text", "") for p in parts if p.get("text")), "")
+            parsed = json.loads(raw.strip())
+            items = parsed.get("results", [])
+            grounding = candidate.get("groundingMetadata") or {}
+            verified_sources = {str((chunk.get("web") or {}).get("uri") or "").rstrip("/") for chunk in grounding.get("groundingChunks", []) if (chunk.get("web") or {}).get("uri")}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "ignore")[:300]
+            logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
+            if exc.code == 429:
+                raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida. Tenta novamente mais tarde.")
+            raise HTTPException(status_code=502, detail="O serviço Gemini/Google Search não conseguiu concluir a pesquisa.")
+        except (urllib.error.URLError, TimeoutError):
+            raise HTTPException(status_code=502, detail="Não foi possível contactar o serviço de pesquisa.")
+        except Exception as exc:
+            logger.warning("Resposta inválida na prospecção Gemini: %s", type(exc).__name__)
+            raise HTTPException(status_code=502, detail="A IA devolveu resultados num formato inválido. Tenta uma pesquisa mais específica.")
+        now = datetime.now(timezone.utc).isoformat()
+        saved = []
+        with get_connection() as connection:
+            for item in items[:data.limit]:
+                name = str(item.get("name") or "").strip()[:180]
+                segment = str(item.get("segment") or "").strip()
+                country = str(item.get("country") or place).strip()[:100]
+                website = str(item.get("website") or "").strip()[:500]
+                source_url = str(item.get("source_url") or "").strip()[:1000]
+                if segment not in segments or len(name) < 2:
+                    continue
+                if website and not website.startswith(("https://", "http://")):
+                    website = ""
+                source_host = urlparse(source_url).hostname if source_url.startswith(("https://", "http://")) else None
+                if not source_host or source_host not in verified_source_hosts:
+                    continue
+                source_url = next((url for url in verified_source_urls if urlparse(url).hostname == source_host), source_url)
+                try:
+                    score = max(0, min(100, int(item.get("fit_score") or 0)))
+                except (TypeError, ValueError):
+                    score = 0
+                profile_type = "professional" if segment == "artist_professional" else ("amateur" if segment == "artist_amateur" else "organization")
+                cur = connection.execute("""
+                    INSERT INTO sales_prospects
+                    (name,segment,country,website,source_url,summary,fit_score,profile_type,search_query,status,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,'new',?,?)
+                    ON CONFLICT (LOWER(name), segment, LOWER(country)) DO NOTHING
+                    RETURNING id
+                """, (name, segment, country, website, source_url, str(item.get("summary") or "")[:1500],
+                      score, profile_type, prompt[:500], now, now))
+                row = cur.fetchone()
+                if row:
+                    saved.append({"id": row["id"], "name": name, "segment": segment, "country": country,
+                                  "website": website, "source_url": source_url, "summary": str(item.get("summary") or "")[:1500],
+                                  "fit_score": score, "profile_type": profile_type, "status": "new"})
+            connection.execute("""
+                INSERT INTO sales_agent_events (event_type,details)
+                VALUES ('prospecting_search',?)
+            """, ("Pesquisa IA: " + str(len(saved)) + " novas oportunidades; mercado " + data.market + "."))
+            connection.commit()
+        return {"success": True, "found": len(items), "saved": len(saved), "prospects": saved,
+                "message": "Os resultados são oportunidades para revisão; não são contactos autorizados para email."}
+
+    @router.get("/prospecting")
+    def list_prospects(status: str = "all", limit: int = 100, admin=Depends(admin_user)):
+        if status not in {"all", "new", "approved", "rejected"}:
+            raise HTTPException(status_code=400, detail="Filtro de estado inválido.")
+        limit = max(1, min(limit, 300))
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT * FROM sales_prospects
+                WHERE (?='all' OR status=?)
+                ORDER BY fit_score DESC, created_at DESC LIMIT ?
+            """, (status, status, limit)).fetchall()
+        return {"success": True, "prospects": [dict(row) for row in rows]}
+
+    @router.patch("/prospecting/{prospect_id}")
+    def review_prospect(prospect_id: int, data: ProspectReview, admin=Depends(admin_user)):
+        now = datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            row = connection.execute("SELECT * FROM sales_prospects WHERE id=? FOR UPDATE", (prospect_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Oportunidade não encontrada.")
+            connection.execute("UPDATE sales_prospects SET status=?,updated_at=? WHERE id=?",
+                               (data.status, now, prospect_id))
+            connection.execute("INSERT INTO sales_agent_events (event_type,details) VALUES (?,?)",
+                               ("prospect_" + data.status, "Oportunidade revista: " + row["name"] + " (ID " + str(prospect_id) + ")"))
+            connection.commit()
+        return {"success": True, "prospect_id": prospect_id, "status": data.status}
 
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):

@@ -260,3 +260,25 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SmartProspectingModelTests(unittest.TestCase):
+    def test_prospect_search_defaults_to_all_four_segments(self):
+        from sales_agent import ProspectSearchRequest
+        request = ProspectSearchRequest()
+        self.assertEqual(set(request.segments), {
+            "studio", "agency", "artist_professional", "artist_amateur"
+        })
+        self.assertEqual(request.market, "angola")
+        self.assertEqual(request.limit, 10)
+
+    def test_prospect_search_rejects_unknown_segment(self):
+        from sales_agent import ProspectSearchRequest
+        with self.assertRaises(ValidationError):
+            ProspectSearchRequest(segments=["scraped_email_list"])
+
+    def test_prospect_review_only_allows_approve_or_reject(self):
+        from sales_agent import ProspectReview
+        self.assertEqual(ProspectReview(status="approved").status, "approved")
+        with self.assertRaises(ValidationError):
+            ProspectReview(status="send_email")
