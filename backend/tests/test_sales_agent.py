@@ -62,10 +62,19 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         )
         body = ast.get_source_segment(source, send_function)
         self.assertIn('WHERE id=? FOR UPDATE', body)
-        self.assertIn('AND ".join(conditions) + " FOR UPDATE"', body)
-        self.assertIn('if not lead:', body)
-        self.assertIn('connection.commit()', body)
-        self.assertIn('"skipped": skipped', body)
+        self.assertIn("sales_campaign_deliveries", body)
+        self.assertIn("ON CONFLICT (campaign_id,lead_id) DO NOTHING", body)
+        self.assertIn("SET status='sending'", body)
+        self.assertIn('delivery_status = "unknown"', body)
+        self.assertIn("reenvio automático bloqueado", body)
+        self.assertIn("status='pending'", body)
+        self.assertIn('"uncertain": uncertain', body)
+
+
+    def test_delivery_schema_has_unique_campaign_lead_and_uncertain_state(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("UNIQUE (campaign_id, lead_id)", source)
+        self.assertIn("'pending','sending','sent','failed','unknown','skipped'", source)
 
     def test_send_query_excludes_unknown_opt_out_and_do_not_contact(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
