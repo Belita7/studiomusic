@@ -226,7 +226,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         with get_connection() as connection:
             rows = connection.execute("""
                 SELECT * FROM sales_leads
-                WHERE (?='' OR LOWER(name || ' ' || email || ' ' || company || ' ' || country) LIKE '%' || LOWER(?) || '%')
+                WHERE (?='' OR LOWER(name || ' ' || email || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
                   AND (?='all' OR status=?)
                 ORDER BY created_at DESC LIMIT ?
             """, (q.strip(), q.strip(), status, status, limit)).fetchall()
@@ -611,7 +611,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             "generationConfig": {"temperature": 0.2}
         }
         request = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST"
@@ -625,7 +625,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             parsed = json.loads(raw.strip())
             items = parsed.get("results", [])
             grounding = candidate.get("groundingMetadata") or {}
-            verified_sources = {str((chunk.get("web") or {}).get("uri") or "").rstrip("/") for chunk in grounding.get("groundingChunks", []) if (chunk.get("web") or {}).get("uri")}
+            verified_source_urls = {str((chunk.get("web") or {}).get("uri") or "").rstrip("/") for chunk in grounding.get("groundingChunks", []) if (chunk.get("web") or {}).get("uri")}
+            verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
             logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)

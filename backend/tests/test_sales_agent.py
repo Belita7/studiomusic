@@ -282,3 +282,15 @@ class SmartProspectingModelTests(unittest.TestCase):
         self.assertEqual(ProspectReview(status="approved").status, "approved")
         with self.assertRaises(ValidationError):
             ProspectReview(status="send_email")
+
+
+class SalesAgentRegressionSourceTests(unittest.TestCase):
+    def test_lead_search_escapes_like_wildcards_for_psycopg(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("LIKE '%%' || LOWER(?) || '%%'", source)
+
+    def test_prospecting_uses_recommended_gemini_model_and_grounding_hosts(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("models/gemini-3.5-flash-lite:generateContent", source)
+        self.assertIn("verified_source_urls =", source)
+        self.assertIn("verified_source_hosts =", source)
