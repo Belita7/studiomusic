@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 
 
 def init_sales_agent_schema(get_connection):
@@ -75,7 +75,7 @@ def init_sales_agent_schema(get_connection):
 
 class LeadCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    email: EmailStr
+    email: str = Field(min_length=5, max_length=254)
     company: str = Field(default="", max_length=160)
     country: str = Field(default="", max_length=100)
     market: str = Field(default="angola", pattern="^(angola|international)$")
@@ -155,7 +155,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 """, (data.name.strip(), email, data.company.strip(), data.country.strip(),
                       data.market, data.segment, data.source.strip(), data.website.strip(),
                       data.notes.strip(), data.consent_status, now, now))
-                lead_id = cur.fetchone()["id"]
+                lead_id = cur.lastrowid
                 connection.execute("""
                     INSERT INTO sales_agent_events (lead_id,event_type,details)
                     VALUES (?,'lead_created','Contacto adicionado manualmente')
@@ -205,7 +205,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 VALUES (?,?,?,?,?,?,?,?) RETURNING id
             """, (data.name.strip(), data.market, data.segment, data.language,
                   data.subject.strip(), data.body.strip(), now, now))
-            campaign_id = cur.fetchone()["id"]
+            campaign_id = cur.lastrowid
             connection.execute("""
                 INSERT INTO sales_agent_events (campaign_id,event_type,details)
                 VALUES (?,'campaign_created','Campanha criada como rascunho')
