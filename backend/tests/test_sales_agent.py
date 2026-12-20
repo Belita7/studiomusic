@@ -1,0 +1,262 @@
+"""Regression tests for the StudioMusic Sales Agent validation and delivery guards."""
+import ast
+import pathlib
+import sys
+import unittest
+
+BACKEND = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+
+from sales_agent import LeadCreate, CampaignCreate, DeliveryReview, build_sales_agent_router  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
+
+
+class SalesAgentModelTests(unittest.TestCase):
+    def test_valid_angola_lead(self):
+        lead = LeadCreate(name="Artista Teste", email="artista@example.com")
+        self.assertEqual(lead.market, "angola")
+        self.assertEqual(lead.consent_status, "unknown")
+
+    def test_invalid_email_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            LeadCreate(name="Artista Teste", email="email-invalido")
+
+    def test_opt_out_is_representable(self):
+        lead = LeadCreate(
+            name="Contacto", email="contacto@example.com",
+            consent_status="opted_out"
+        )
+        self.assertEqual(lead.consent_status, "opted_out")
+
+    def test_campaign_defaults_to_both_markets_and_draft_fields(self):
+        campaign = CampaignCreate(name="Campanha de teste")
+        self.assertEqual(campaign.market, "both")
+        self.assertEqual(campaign.segment, "all")
+        self.assertEqual(campaign.language, "pt")
+
+    def test_invalid_campaign_market_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            CampaignCreate(name="Campanha de teste", market="unknown")
+
+
+class SalesAgentDeliveryGuardTests(unittest.TestCase):
+    def test_send_endpoint_requires_configured_provider_and_approved_campaign(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        send_function = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "send_campaign":
+                send_function = node
+                break
+        self.assertIsNotNone(send_function)
+        body = ast.get_source_segment(source, send_function)
+        self.assertIn('if not provider:', body)
+        self.assertIn('_brevo_configured()', body)
+        self.assertIn('campaign["status"] != "approved"', body)
+
+    def test_send_endpoint_locks_campaign_and_rechecks_each_lead(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        send_function = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "send_campaign"
+        )
+        body = ast.get_source_segment(source, send_function)
+        self.assertIn('WHERE id=? FOR UPDATE', body)
+        self.assertIn("sales_campaign_deliveries", body)
+        self.assertIn("ON CONFLICT (campaign_id,lead_id) DO NOTHING", body)
+        self.assertIn("SET status='sending'", body)
+        self.assertIn('delivery_status = "unknown"', body)
+        self.assertIn("reenvio automático bloqueado", body)
+        self.assertIn("status='pending'", body)
+        self.assertIn('"uncertain": uncertain', body)
+        self.assertIn("SET status='failed'", body)
+        self.assertIn("SET status='unknown'", body)
+        self.assertIn("campaign_send_interrupted", body)
+
+    def test_delivery_audit_endpoint_is_admin_only_and_filters_states(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        audit = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "list_deliveries"
+        )
+        body = ast.get_source_segment(source, audit)
+        self.assertIn('allowed = {"all", "pending", "sending", "sent", "failed", "unknown", "skipped"}', body)
+        self.assertIn("Depends(admin_user)", body)
+        self.assertIn("sales_campaign_deliveries", body)
+        self.assertIn("lead_email", body)
+        self.assertIn('"totals": totals', body)
+
+    def test_manual_delivery_review_requires_reason_and_safe_states(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        review = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "review_delivery"
+        )
+        body = ast.get_source_segment(source, review)
+        self.assertIn('Depends(admin_user)', body)
+        self.assertIn('current_status == "pending"', body)
+        self.assertIn('data.outcome != "failed"', body)
+        self.assertIn('current_status != "unknown"', body)
+        self.assertIn("data.reason.strip()", body)
+        self.assertIn("delivery_manually_reviewed", body)
+        self.assertIn("UPDATE sales_campaign_deliveries", body)
+
+    def test_delivery_schema_has_unique_campaign_lead_and_uncertain_state(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("UNIQUE (campaign_id, lead_id)", source)
+        self.assertIn("'pending','sending','sent','failed','unknown','skipped'", source)
+
+    def test_send_query_excludes_unknown_opt_out_and_do_not_contact(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"consent_status=\'opted_in\'"', source)
+        self.assertIn('"do_not_contact=FALSE"', source)
+        self.assertIn('"status<>\'disqualified\'"', source)
+
+
+class FakeCursor:
+    def __init__(self, row=None):
+        self.row = row
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeConnection:
+    def __init__(self, delivery_status="unknown"):
+        self.delivery_status = delivery_status
+        self.statements = []
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        self.statements.append((sql, params))
+        if "SELECT id, campaign_id, lead_id, status" in sql:
+            if self.delivery_status is None:
+                return FakeCursor(None)
+            return FakeCursor({
+                "id": 41, "campaign_id": 7, "lead_id": 9,
+                "status": self.delivery_status
+            })
+        if "UPDATE sales_campaign_deliveries" in sql:
+            return FakeCursor({"id": 41})
+        return FakeCursor()
+
+    def commit(self):
+        self.committed = True
+
+
+class SalesAgentDeliveryRouteTests(unittest.TestCase):
+    def make_review_endpoint(self, connection):
+        router = build_sales_agent_router(
+            lambda: connection,
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        route = next(
+            item for item in router.routes
+            if getattr(item, "path", "").endswith("/deliveries/{delivery_id}/review")
+        )
+        return route.endpoint
+
+    def test_review_route_records_confirmed_outcome_and_audit(self):
+        connection = FakeConnection("unknown")
+        endpoint = self.make_review_endpoint(connection)
+        result = endpoint(
+            41,
+            DeliveryReview(outcome="sent", reason="Confirmei no registo do servidor."),
+            admin={"id": 1},
+        )
+        self.assertEqual(result["status"], "sent")
+        self.assertTrue(connection.committed)
+        sql = " ".join(statement for statement, _ in connection.statements)
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("WHERE id=? AND status=?", sql)
+        update_params = [params for statement, params in connection.statements
+                         if "UPDATE sales_campaign_deliveries" in statement]
+        self.assertEqual(update_params[0][-1], "unknown")
+        audit_params = [params for statement, params in connection.statements
+                        if "INSERT INTO sales_agent_events" in statement]
+        self.assertEqual(len(audit_params), 1)
+        self.assertIn("delivery_manually_reviewed", audit_params[0])
+
+    def test_review_route_rejects_active_or_resolved_delivery(self):
+        from fastapi import HTTPException
+
+        for state in ("sending", "sent", "failed", "skipped"):
+            connection = FakeConnection(state)
+            endpoint = self.make_review_endpoint(connection)
+            with self.subTest(state=state):
+                with self.assertRaises(HTTPException) as raised:
+                    endpoint(
+                        41,
+                        DeliveryReview(outcome="failed", reason="Verificação manual concluída."),
+                        admin={"id": 1},
+                    )
+                self.assertEqual(raised.exception.status_code, 409)
+                self.assertFalse(connection.committed)
+
+        connection = FakeConnection("pending")
+        endpoint = self.make_review_endpoint(connection)
+        with self.assertRaises(HTTPException) as raised:
+            endpoint(
+                41,
+                DeliveryReview(outcome="sent", reason="Não existe confirmação de envio."),
+                admin={"id": 1},
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertFalse(connection.committed)
+
+    def test_pending_delivery_can_only_be_closed_as_failed_and_is_audited(self):
+        connection = FakeConnection("pending")
+        endpoint = self.make_review_endpoint(connection)
+        result = endpoint(
+            41,
+            DeliveryReview(outcome="failed", reason="Confirmei que o envio não começou."),
+            admin={"id": 1},
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(connection.committed)
+        update_params = [params for statement, params in connection.statements
+                         if "UPDATE sales_campaign_deliveries" in statement]
+        self.assertEqual(update_params[0][0], "failed")
+        self.assertEqual(update_params[0][-1], "pending")
+        audit_params = [params for statement, params in connection.statements
+                        if "INSERT INTO sales_agent_events" in statement]
+        self.assertEqual(len(audit_params), 1)
+        self.assertIn("delivery_manually_reviewed", audit_params[0])
+
+    def test_review_route_returns_not_found_for_missing_delivery(self):
+        from fastapi import HTTPException
+
+        connection = FakeConnection(None)
+        endpoint = self.make_review_endpoint(connection)
+        with self.assertRaises(HTTPException) as raised:
+            endpoint(
+                999,
+                DeliveryReview(outcome="failed", reason="Verificação manual concluída."),
+                admin={"id": 1},
+            )
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertFalse(connection.committed)
+
+    def test_delivery_review_model_rejects_unsafe_values(self):
+        for outcome, reason in (
+            ("pending", "Tentativa inválida."),
+            ("sent", "curto"),
+            ("failed", "x" * 1001),
+        ):
+            with self.subTest(outcome=outcome, reason_length=len(reason)):
+                with self.assertRaises(ValidationError):
+                    DeliveryReview(outcome=outcome, reason=reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
