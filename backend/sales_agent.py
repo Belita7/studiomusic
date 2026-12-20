@@ -75,7 +75,7 @@ def init_sales_agent_schema(get_connection):
 
 class LeadCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    email: str = Field(min_length=5, max_length=254)
+    email: str = Field(min_length=5, max_length=254, pattern=r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     company: str = Field(default="", max_length=160)
     country: str = Field(default="", max_length=100)
     market: str = Field(default="angola", pattern="^(angola|international)$")
@@ -293,7 +293,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raise HTTPException(status_code=502, detail=f"Falha na ligação SMTP: {type(exc).__name__}")
         with get_connection() as connection:
             connection.execute("""
-                UPDATE sales_campaigns SET sent_count=sent_count+?, updated_at=? WHERE id=?
+                UPDATE sales_campaigns SET sent_count=sent_count+?, status='completed', updated_at=? WHERE id=?
             """, (sent, datetime.now(timezone.utc).isoformat(), campaign_id))
             connection.execute("""
                 INSERT INTO sales_agent_events (campaign_id,event_type,details)
