@@ -40,7 +40,7 @@ class SalesAgentModelTests(unittest.TestCase):
 
 
 class SalesAgentDeliveryGuardTests(unittest.TestCase):
-    def test_send_endpoint_requires_smtp_and_approved_campaign(self):
+    def test_send_endpoint_requires_configured_provider_and_approved_campaign(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         send_function = None
@@ -50,7 +50,8 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
                 break
         self.assertIsNotNone(send_function)
         body = ast.get_source_segment(source, send_function)
-        self.assertIn('if not host or not sender:', body)
+        self.assertIn('if not provider:', body)
+        self.assertIn('_brevo_configured()', body)
         self.assertIn('campaign["status"] != "approved"', body)
 
     def test_send_endpoint_locks_campaign_and_rechecks_each_lead(self):
