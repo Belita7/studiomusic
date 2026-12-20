@@ -378,8 +378,27 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                           "Entrega confirmada pelo SMTP" if delivery_status == "sent" else "Resultado SMTP incerto; reenvio automático bloqueado"))
                     connection.commit()
         except Exception as exc:
-            # Pending rows remain reserved and the campaign stays paused for review.
-            raise HTTPException(status_code=502, detail=f"Falha SMTP; campanha bloqueada para revisão: {type(exc).__name__}")
+            # Pending means SMTP was never called for that lead: mark it failed.
+            # Sending means the outcome may be ambiguous: mark it unknown for manual review.
+            error_name = type(exc).__name__
+            now = datetime.now(timezone.utc).isoformat()
+            with get_connection() as connection:
+                connection.execute("""
+                    UPDATE sales_campaign_deliveries
+                    SET status='failed', last_error=?, updated_at=?
+                    WHERE campaign_id=? AND status='pending'
+                """, ("Falha antes da tentativa SMTP: " + error_name, now, campaign_id))
+                connection.execute("""
+                    UPDATE sales_campaign_deliveries
+                    SET status='unknown', last_error=?, updated_at=?
+                    WHERE campaign_id=? AND status='sending'
+                """, ("Resultado não confirmado após interrupção: " + error_name, now, campaign_id))
+                connection.execute("""
+                    INSERT INTO sales_agent_events (campaign_id,event_type,details)
+                    VALUES (?,'campaign_send_interrupted',?)
+                """, (campaign_id, "Envio interrompido; pendentes marcados como falha e tentativas activas como incertas."))
+                connection.commit()
+            raise HTTPException(status_code=502, detail=f"Falha SMTP; campanha bloqueada para revisão: {error_name}")
         finally:
             if smtp is not None:
                 try:
@@ -450,12 +469,12 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             """, (delivery_id,)).fetchone()
             if not delivery:
                 raise HTTPException(status_code=404, detail="Entrega não encontrada.")
-            if delivery["status"] not in ("unknown", "sending"):
-                raise HTTPException(status_code=409, detail="Só entregas incertas ou interrompidas podem ser revistas.")
+            if delivery["status"] != "unknown":
+                raise HTTPException(status_code=409, detail="Só entregas com resultado incerto podem ser revistas.")
             updated = connection.execute("""
                 UPDATE sales_campaign_deliveries
                 SET status=?, last_error=?, updated_at=?
-                WHERE id=? AND status IN ('unknown','sending')
+                WHERE id=? AND status='unknown'
                 RETURNING id
             """, (data.outcome, "Revisão manual: " + data.reason.strip(), now, delivery_id)).fetchone()
             if not updated:
