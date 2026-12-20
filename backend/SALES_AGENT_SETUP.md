@@ -1,6 +1,17 @@
 # StudioMusic AI Sales Agent — configuração
 
-## Prospecção Inteligente (nova etapa)\n\n- Pesquisa on-demand com Gemini `gemini-2.5-flash-lite` e Google Search grounding, usando `GEMINI_API_KEY` já usada pelos recursos Gemini do backend.\n- Segmentos: estúdios de gravação, agências de publicidade, músicos profissionais e músicos amadores; mercados Angola e internacional.\n- Guarda nome, segmento, país, website/perfil público, URL de fonte, resumo e pontuação de adequação.\n- Deduplicação por nome, segmento e país; revisão administrativa aprovar/rejeitar.\n- A pesquisa não recolhe emails e não cria consentimento. Aprovar uma oportunidade não a torna elegível para campanhas nem envia mensagens.\n- A resposta só é guardada quando a URL de fonte corresponde a uma fonte devolvida pelo Google Search grounding.\n\nEndpoints adicionais: `POST /api/admin/sales-agent/prospecting/search`, `GET /api/admin/sales-agent/prospecting`, `PATCH /api/admin/sales-agent/prospecting/{id}`.\n\n## O que esta primeira versão disponibiliza
+## Prospecção Inteligente (nova etapa)
+
+- Pesquisa on-demand com Gemini `gemini-2.5-flash-lite` e Google Search grounding, usando `GEMINI_API_KEY` já usada pelos recursos Gemini do backend.
+- Segmentos: estúdios de gravação, agências de publicidade, músicos profissionais e músicos amadores; mercados Angola e internacional.
+- Guarda nome, segmento, país, website/perfil público, URL de fonte, resumo e pontuação de adequação.
+- Deduplicação por nome, segmento e país; revisão administrativa aprovar/rejeitar.
+- A pesquisa não recolhe emails e não cria consentimento. Aprovar uma oportunidade não a torna elegível para campanhas nem envia mensagens.
+- A resposta só é guardada quando a URL de fonte corresponde a uma fonte devolvida pelo Google Search grounding.
+
+Endpoints adicionais: `POST /api/admin/sales-agent/prospecting/search`, `GET /api/admin/sales-agent/prospecting`, `PATCH /api/admin/sales-agent/prospecting/{id}`.
+
+## O que esta primeira versão disponibiliza
 
 - CRM comercial separado dos dados de utilizadores e músicas.
 - Registo e classificação de artistas, estúdios, agências, empresas e promotores.
@@ -21,7 +32,11 @@ A aprovação de uma campanha não envia mensagens. O envio exige uma acção ex
 
 Não importes listas compradas nem marques consentimento sem uma autorização real. Regista pedidos de remoção como opt-out e respeita-os.
 
-## Variáveis no Render\n\nA prospecção inteligente usa `GEMINI_API_KEY`. O modelo está fixado em `gemini-2.5-flash-lite` e a pesquisa usa Google Search grounding. Não é necessária uma nova chave se a variável Gemini já estiver configurada para o Video AI. A quota e disponibilidade dependem do projecto Google.\n\n## Variáveis opcionais de email no Render
+## Variáveis no Render
+
+A prospecção inteligente usa `GEMINI_API_KEY`. O modelo está fixado em `gemini-2.5-flash-lite` e a pesquisa usa Google Search grounding. Não é necessária uma nova chave se a variável Gemini já estiver configurada para o Video AI. A quota e disponibilidade dependem do projecto Google.
+
+## Variáveis opcionais de email no Render
 
 **Brevo (preferencial):** configurar apenas depois de validar o remetente no painel Brevo. A chave API é um segredo e nunca deve ser colocada no GitHub, no frontend ou neste documento.
 
