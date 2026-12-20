@@ -7,12 +7,16 @@ import os
 import json
 import smtplib
 import urllib.request
+import urllib.error
+import logging
 from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 def _brevo_configured():
@@ -148,14 +152,6 @@ class ProspectSearchRequest(BaseModel):
     country: str = Field(default="", max_length=100)
     segments: list[str] = Field(default_factory=lambda: ["studio", "agency", "artist_professional", "artist_amateur"], max_length=4)
     limit: int = Field(default=10, ge=1, le=20)
-
-    @classmethod
-    def model_validate(cls, obj, *args, **kwargs):
-        result = super().model_validate(obj, *args, **kwargs)
-        allowed = {"studio", "agency", "artist_professional", "artist_amateur"}
-        if any(x not in allowed for x in result.segments):
-            raise ValueError("Segmento de prospecção inválido.")
-        return result
 
 
 class ProspectReview(BaseModel):
@@ -589,6 +585,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             "artist_professional": "músicos profissionais, artistas com actividade pública, lançamentos ou actuações",
             "artist_amateur": "músicos amadores, independentes ou em início de carreira"
         }
+        if any(x not in segment_labels for x in segments):
+            raise HTTPException(status_code=400, detail="Um dos segmentos seleccionados é inválido.")
         wanted = ", ".join(segment_labels[x] for x in segments)
         market = "Angola" if data.market == "angola" else "mercado internacional"
         place = data.country.strip() or ("Angola" if data.market == "angola" else "vários países")
@@ -609,7 +607,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "tools": [{"google_search": {}}],
-            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}
+            "generationConfig": {"temperature": 0.2}
         }
         request = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
@@ -623,8 +621,10 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             candidate = (result.get("candidates") or [{}])[0]
             parts = (candidate.get("content") or {}).get("parts") or []
             raw = next((p.get("text", "") for p in parts if p.get("text")), "")
-            parsed = json.loads(raw)
+            parsed = json.loads(raw.strip())
             items = parsed.get("results", [])
+            grounding = candidate.get("groundingMetadata") or {}
+            verified_sources = {str((chunk.get("web") or {}).get("uri") or "").rstrip("/") for chunk in grounding.get("groundingChunks", []) if (chunk.get("web") or {}).get("uri")}
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
             logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
@@ -649,7 +649,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     continue
                 if website and not website.startswith(("https://", "http://")):
                     website = ""
-                if not source_url.startswith(("https://", "http://")):
+                if not source_url.startswith(("https://", "http://")) or source_url.rstrip("/") not in verified_sources:
                     continue
                 score = max(0, min(100, int(item.get("fit_score") or 0)))
                 profile_type = "professional" if segment == "artist_professional" else ("amateur" if segment == "artist_amateur" else "organization")
