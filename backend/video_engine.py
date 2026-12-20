@@ -107,7 +107,7 @@ def render_music_video(
         # Make motion accumulate across every output frame. The previous
         # increments were too subtle, especially on short scenes and 720p.
         # "on" is the zoompan output-frame counter (0..d-1).
-        progress = "on/max(d-1,1)"
+        progress = f"on/{max(frames_per_image - 1, 1)}"
         if style == "depth3d":
             zoom = "1+0.28*on/max(d-1,1)"
             pan_x = f"(iw-iw/zoom)*{progress}" if index % 2 == 0 else f"(iw-iw/zoom)*(1-{progress})"
