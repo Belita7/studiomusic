@@ -7,7 +7,7 @@ import unittest
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from sales_agent import LeadCreate, CampaignCreate  # noqa: E402
+from sales_agent import LeadCreate, CampaignCreate, DeliveryReview, build_sales_agent_router  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 
@@ -117,3 +117,109 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeCursor:
+    def __init__(self, row=None):
+        self.row = row
+
+    def fetchone(self):
+        return self.row
+
+
+class FakeConnection:
+    def __init__(self, delivery_status="unknown"):
+        self.delivery_status = delivery_status
+        self.statements = []
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        self.statements.append((sql, params))
+        if "SELECT id, campaign_id, lead_id, status" in sql:
+            if self.delivery_status is None:
+                return FakeCursor(None)
+            return FakeCursor({
+                "id": 41, "campaign_id": 7, "lead_id": 9,
+                "status": self.delivery_status
+            })
+        if "UPDATE sales_campaign_deliveries" in sql:
+            return FakeCursor({"id": 41})
+        return FakeCursor()
+
+    def commit(self):
+        self.committed = True
+
+
+class SalesAgentDeliveryRouteTests(unittest.TestCase):
+    def make_review_endpoint(self, connection):
+        router = build_sales_agent_router(
+            lambda: connection,
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        route = next(
+            item for item in router.routes
+            if getattr(item, "path", "").endswith("/deliveries/{delivery_id}/review")
+        )
+        return route.endpoint
+
+    def test_review_route_records_confirmed_outcome_and_audit(self):
+        connection = FakeConnection("unknown")
+        endpoint = self.make_review_endpoint(connection)
+        result = endpoint(
+            41,
+            DeliveryReview(outcome="sent", reason="Confirmei no registo do servidor."),
+            admin={"id": 1},
+        )
+        self.assertEqual(result["status"], "sent")
+        self.assertTrue(connection.committed)
+        sql = " ".join(statement for statement, _ in connection.statements)
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("status='unknown'", sql)
+        self.assertIn("delivery_manually_reviewed", sql)
+
+    def test_review_route_rejects_active_or_resolved_delivery(self):
+        from fastapi import HTTPException
+
+        for state in ("sending", "sent", "failed", "pending"):
+            connection = FakeConnection(state)
+            endpoint = self.make_review_endpoint(connection)
+            with self.subTest(state=state):
+                with self.assertRaises(HTTPException) as raised:
+                    endpoint(
+                        41,
+                        DeliveryReview(outcome="failed", reason="Verificação manual concluída."),
+                        admin={"id": 1},
+                    )
+                self.assertEqual(raised.exception.status_code, 409)
+                self.assertFalse(connection.committed)
+
+    def test_review_route_returns_not_found_for_missing_delivery(self):
+        from fastapi import HTTPException
+
+        connection = FakeConnection(None)
+        endpoint = self.make_review_endpoint(connection)
+        with self.assertRaises(HTTPException) as raised:
+            endpoint(
+                999,
+                DeliveryReview(outcome="failed", reason="Verificação manual concluída."),
+                admin={"id": 1},
+            )
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertFalse(connection.committed)
+
+    def test_delivery_review_model_rejects_unsafe_values(self):
+        for outcome, reason in (
+            ("pending", "Tentativa inválida."),
+            ("sent", "curto"),
+            ("failed", "x" * 1001),
+        ):
+            with self.subTest(outcome=outcome, reason_length=len(reason)):
+                with self.assertRaises(ValidationError):
+                    DeliveryReview(outcome=outcome, reason=reason)
