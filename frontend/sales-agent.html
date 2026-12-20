@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101114">
+<title>StudioMusic.AI · Sales Agent</title>
+<link rel="stylesheet" href="sales-agent.css">
+</head>
+<body>
+<header class="top">
+  <a href="admin.html" class="back">← Administração</a>
+  <div><span class="eyebrow">STUDIOMUSIC.AI</span><h1>AI Sales Agent</h1><p>Prospecção, relacionamento e campanhas comerciais</p></div>
+  <button id="refreshBtn" class="secondary">Actualizar</button>
+</header>
+<main>
+  <section class="notice"><strong>Modo controlado:</strong> o agente organiza contactos e campanhas. Só contactos com consentimento registado podem receber emails. Uma campanha só pode ser enviada depois da tua aprovação.</section>
+  <section class="stats" id="stats">
+    <article><span>Contactos</span><strong id="leadTotal">—</strong></article>
+    <article><span>Novos contactos</span><strong id="leadNew">—</strong></article>
+    <article><span>Interessados</span><strong id="leadInterested">—</strong></article>
+    <article><span>Clientes</span><strong id="leadCustomers">—</strong></article>
+    <article><span>Elegíveis para email</span><strong id="leadEligible">—</strong></article>
+    <article><span>Emails enviados</span><strong id="emailsSent">—</strong></article>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Adicionar contacto</h2><p>Regista artistas, estúdios, agências e empresas.</p></div></div>
+    <form id="leadForm" class="form-grid">
+      <label>Nome<input name="name" required minlength="2" maxlength="120"></label>
+      <label>Email<input name="email" type="email" required></label>
+      <label>Empresa / estúdio<input name="company"></label>
+      <label>País<input name="country" placeholder="Angola"></label>
+      <label>Mercado<select name="market"><option value="angola">Angola</option><option value="international">Internacional</option></select></label>
+      <label>Segmento<select name="segment"><option value="artist">Artista</option><option value="studio">Estúdio / produtor</option><option value="agency">Agência</option><option value="business">Empresa</option><option value="promoter">Promotor de eventos</option><option value="other">Outro</option></select></label>
+      <label>Origem<input name="source" value="manual"></label>
+      <label>Consentimento para email<select name="consent_status"><option value="unknown">Ainda não confirmado</option><option value="opted_in">Autorizou contacto</option><option value="opted_out">Não autorizou</option></select></label>
+      <label class="wide">Website<input name="website" type="url" placeholder="https://"></label>
+      <label class="wide">Notas<textarea name="notes" rows="2"></textarea></label>
+      <div class="wide"><button type="submit">Guardar contacto</button></div>
+    </form>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Criar campanha</h2><p>As campanhas são guardadas como rascunho até à tua aprovação.</p></div></div>
+    <form id="campaignForm" class="form-grid">
+      <label>Nome da campanha<input name="name" required placeholder="Ex.: Artistas independentes de Angola"></label>
+      <label>Mercado<select name="market"><option value="both">Angola + internacional</option><option value="angola">Angola</option><option value="international">Internacional</option></select></label>
+      <label>Segmento<select name="segment"><option value="all">Todos</option><option value="artist">Artistas</option><option value="studio">Estúdios</option><option value="agency">Agências</option><option value="business">Empresas</option><option value="promoter">Promotores</option><option value="other">Outros</option></select></label>
+      <label>Idioma<select name="language"><option value="pt">Português</option><option value="en">Inglês</option><option value="fr">Francês</option></select></label>
+      <label class="wide">Assunto do email<input name="subject" maxlength="200" required></label>
+      <label class="wide">Mensagem<textarea name="body" rows="6" maxlength="12000" required placeholder="Apresenta o StudioMusic.AI de forma clara e personalizada..."></textarea></label>
+      <div class="wide"><button type="submit">Guardar como rascunho</button></div>
+    </form>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Contactos comerciais</h2><p>Pesquisa e acompanha o estado de cada oportunidade.</p></div><input id="leadSearch" class="search" placeholder="Pesquisar contactos..."></div>
+    <div class="table-wrap"><table><thead><tr><th>Contacto</th><th>Empresa</th><th>Mercado</th><th>Segmento</th><th>Consentimento</th><th>Estado</th><th>Acção</th></tr></thead><tbody id="leadsTable"><tr><td colspan="7">A carregar...</td></tr></tbody></table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Campanhas</h2><p>Aprova uma campanha antes de qualquer envio.</p></div></div>
+    <div class="table-wrap"><table><thead><tr><th>Campanha</th><th>Mercado</th><th>Idioma</th><th>Estado</th><th>Enviados</th><th>Acções</th></tr></thead><tbody id="campaignsTable"><tr><td colspan="6">A carregar...</td></tr></tbody></table></div>
+    <p id="deliveryStatus" class="muted"></p>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><div><h2>Actividade recente</h2></div></div>
+    <div id="events" class="events">A carregar...</div>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="sales-agent.js"></script>
+</body>
+</html>
