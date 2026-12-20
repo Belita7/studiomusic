@@ -1,0 +1,34 @@
+name: Sales Agent checks
+
+on:
+  pull_request:
+    paths:
+      - "backend/main.py"
+      - "backend/sales_agent.py"
+      - "frontend/sales-agent.js"
+      - ".github/workflows/sales-agent-checks.yml"
+  push:
+    branches:
+      - main
+      - feature/studiomusic-sales-agent-mvp
+    paths:
+      - "backend/main.py"
+      - "backend/sales_agent.py"
+      - "frontend/sales-agent.js"
+      - ".github/workflows/sales-agent-checks.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Python syntax
+        run: python -m py_compile backend/main.py backend/sales_agent.py
+      - name: Check JavaScript syntax
+        run: node --check frontend/sales-agent.js
