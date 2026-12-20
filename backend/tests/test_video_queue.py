@@ -77,8 +77,9 @@ class VideoQueueTests(unittest.TestCase):
         }
         args = video_api._job_arguments(job)
         self.assertEqual(args, (
-            42, 7, ["one.jpg", "two.webp"], "song.mp3",
-            "1080p", "depth3d", 61, True, "2026-11-01",
+            42, 7, ["one.jpg", "two.webp"], [], {},
+            "song.mp3", "1080p", "depth3d", 61, True,
+            "2026-11-01", {},
         ))
 
     def test_admin_job_keeps_quota_uncharged_and_has_month_fallback(self):
@@ -89,8 +90,8 @@ class VideoQueueTests(unittest.TestCase):
             "quota_charged": False, "usage_month": None,
         }
         args = video_api._job_arguments(job)
-        self.assertFalse(args[7])
-        self.assertRegex(args[8], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertFalse(args[9])
+        self.assertRegex(args[10], r"^\d{4}-\d{2}-\d{2}$")
 
 
 if __name__ == "__main__":
