@@ -1,6 +1,6 @@
 """StudioMusic AI Sales Agent — CRM and campaign approval MVP.
 
-Outbound delivery is deliberately disabled until SMTP settings are configured.
+Brevo API is preferred when configured; SMTP remains an optional fallback.
 Only opted-in leads are eligible for delivery; do-not-contact always wins.
 """
 import os
@@ -13,6 +13,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+
 def _brevo_configured():
     return bool(os.getenv('BREVO_API_KEY') and os.getenv('BREVO_FROM_EMAIL'))
 
@@ -388,6 +390,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 message["Subject"] = campaign["subject"]
                 message["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
                 message.set_content(campaign["body"] + "\\n\\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.")
+                provider_message_id = ""
                 try:
                     if provider == "brevo":
                         provider_message_id = _send_brevo_email(lead["email"], lead["name"], campaign["subject"], campaign["body"])
