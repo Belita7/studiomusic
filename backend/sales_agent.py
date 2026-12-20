@@ -107,6 +107,11 @@ class LeadUpdate(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=3000)
 
 
+class DeliveryReview(BaseModel):
+    outcome: str = Field(pattern="^(sent|failed)$")
+    reason: str = Field(min_length=10, max_length=1000)
+
+
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=3, max_length=160)
     market: str = Field(default="both", pattern="^(angola|international|both)$")
@@ -433,6 +438,36 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             totals[row["status"]] = row["total"]
         return {"success": True, "totals": totals,
                 "deliveries": [dict(row) for row in rows]}
+
+    @router.patch("/deliveries/{delivery_id}/review")
+    def review_delivery(delivery_id: int, data: DeliveryReview, admin=Depends(admin_user)):
+        now = datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            delivery = connection.execute("""
+                SELECT id, campaign_id, lead_id, status
+                FROM sales_campaign_deliveries
+                WHERE id=? FOR UPDATE
+            """, (delivery_id,)).fetchone()
+            if not delivery:
+                raise HTTPException(status_code=404, detail="Entrega não encontrada.")
+            if delivery["status"] not in ("unknown", "sending"):
+                raise HTTPException(status_code=409, detail="Só entregas incertas ou interrompidas podem ser revistas.")
+            updated = connection.execute("""
+                UPDATE sales_campaign_deliveries
+                SET status=?, last_error=?, updated_at=?
+                WHERE id=? AND status IN ('unknown','sending')
+                RETURNING id
+            """, (data.outcome, "Revisão manual: " + data.reason.strip(), now, delivery_id)).fetchone()
+            if not updated:
+                raise HTTPException(status_code=409, detail="A entrega já foi alterada por outra operação.")
+            connection.execute("""
+                INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
+                VALUES (?,?,?,?)
+            """, (delivery["lead_id"], delivery["campaign_id"], "delivery_manually_reviewed",
+                  "Estado definido como " + data.outcome + ". Motivo: " + data.reason.strip() +
+                  ". Administrador: " + str(admin.get("id", "admin"))))
+            connection.commit()
+        return {"success": True, "delivery_id": delivery_id, "status": data.outcome}
 
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):
