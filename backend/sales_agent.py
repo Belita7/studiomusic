@@ -510,14 +510,18 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             """, (delivery_id,)).fetchone()
             if not delivery:
                 raise HTTPException(status_code=404, detail="Entrega não encontrada.")
-            if delivery["status"] != "unknown":
-                raise HTTPException(status_code=409, detail="Só entregas com resultado incerto podem ser revistas.")
+            current_status = delivery["status"]
+            if current_status == "pending":
+                if data.outcome != "failed":
+                    raise HTTPException(status_code=409, detail="Uma entrega pendente só pode ser encerrada como não enviada.")
+            elif current_status != "unknown":
+                raise HTTPException(status_code=409, detail="Só entregas pendentes ou com resultado incerto podem ser revistas.")
             updated = connection.execute("""
                 UPDATE sales_campaign_deliveries
                 SET status=?, last_error=?, updated_at=?
-                WHERE id=? AND status='unknown'
+                WHERE id=? AND status=?
                 RETURNING id
-            """, (data.outcome, "Revisão manual: " + data.reason.strip(), now, delivery_id)).fetchone()
+            """, (data.outcome, "Revisão manual: " + data.reason.strip(), now, delivery_id, current_status)).fetchone()
             if not updated:
                 raise HTTPException(status_code=409, detail="A entrega já foi alterada por outra operação.")
             connection.execute("""
