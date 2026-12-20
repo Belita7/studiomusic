@@ -53,6 +53,20 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn('if not host or not sender:', body)
         self.assertIn('campaign["status"] != "approved"', body)
 
+    def test_send_endpoint_locks_campaign_and_rechecks_each_lead(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        send_function = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "send_campaign"
+        )
+        body = ast.get_source_segment(source, send_function)
+        self.assertIn('WHERE id=? FOR UPDATE', body)
+        self.assertIn('AND ".join(conditions) + " FOR UPDATE"', body)
+        self.assertIn('if not lead:', body)
+        self.assertIn('connection.commit()', body)
+        self.assertIn('"skipped": skipped', body)
+
     def test_send_query_excludes_unknown_opt_out_and_do_not_contact(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('"consent_status=\'opted_in\'"', source)
