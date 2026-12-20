@@ -109,20 +109,20 @@ def render_music_video(
         # "on" is the zoompan output-frame counter (0..d-1).
         progress = f"on/{max(frames_per_image - 1, 1)}"
         if style == "depth3d":
-            zoom = "1+0.28*on/max(d-1,1)"
+            zoom = f"1+0.28*on/{max(frames_per_image - 1, 1)}"
             pan_x = f"(iw-iw/zoom)*{progress}" if index % 2 == 0 else f"(iw-iw/zoom)*(1-{progress})"
             pan_y = f"(ih-ih/zoom)*(1-{progress})"
         elif style == "promo":
-            zoom = "1+0.16*on/max(d-1,1)"
+            zoom = f"1+0.16*on/{max(frames_per_image - 1, 1)}"
             pan_x = f"(iw-iw/zoom)*(0.25+0.5*{progress})"
             pan_y = f"(ih-ih/zoom)*0.5"
         elif style == "story":
-            zoom = "1+0.22*on/max(d-1,1)"
+            zoom = f"1+0.22*on/{max(frames_per_image - 1, 1)}"
             # Alternate left-to-right and right-to-left camera movement.
             pan_x = f"(iw-iw/zoom)*{progress}" if index % 2 == 0 else f"(iw-iw/zoom)*(1-{progress})"
             pan_y = f"(ih-ih/zoom)*0.5"
         else:
-            zoom = "1+0.20*on/max(d-1,1)"
+            zoom = f"1+0.20*on/{max(frames_per_image - 1, 1)}"
             pan_x = f"(iw-iw/zoom)*(0.15+0.7*{progress})"
             pan_y = f"(ih-ih/zoom)*(0.35+0.3*{progress})"
         filters.append(
