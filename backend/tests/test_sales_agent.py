@@ -85,6 +85,20 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn("lead_email", body)
         self.assertIn('"totals": totals', body)
 
+    def test_manual_delivery_review_requires_reason_and_uncertain_state(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        review = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "review_delivery"
+        )
+        body = ast.get_source_segment(source, review)
+        self.assertIn('Depends(admin_user)', body)
+        self.assertIn('("unknown", "sending")', body)
+        self.assertIn("data.reason.strip()", body)
+        self.assertIn("delivery_manually_reviewed", body)
+        self.assertIn("UPDATE sales_campaign_deliveries", body)
+
     def test_delivery_schema_has_unique_campaign_lead_and_uncertain_state(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("UNIQUE (campaign_id, lead_id)", source)
