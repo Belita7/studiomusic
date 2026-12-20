@@ -16,6 +16,7 @@ on:
       - "backend/main.py"
       - "backend/sales_agent.py"
       - "frontend/sales-agent.js"
+      - "backend/tests/test_sales_agent.py"
       - ".github/workflows/sales-agent-checks.yml"
 
 jobs:
