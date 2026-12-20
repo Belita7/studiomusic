@@ -71,6 +71,20 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn('"uncertain": uncertain', body)
 
 
+    def test_delivery_audit_endpoint_is_admin_only_and_filters_states(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        audit = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "list_deliveries"
+        )
+        body = ast.get_source_segment(source, audit)
+        self.assertIn('allowed = {"all", "pending", "sending", "sent", "failed", "unknown", "skipped"}', body)
+        self.assertIn("Depends(admin_user)", body)
+        self.assertIn("sales_campaign_deliveries", body)
+        self.assertIn("lead_email", body)
+        self.assertIn('"totals": totals', body)
+
     def test_delivery_schema_has_unique_campaign_lead_and_uncertain_state(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("UNIQUE (campaign_id, lead_id)", source)
