@@ -87,7 +87,7 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn("lead_email", body)
         self.assertIn('"totals": totals', body)
 
-    def test_manual_delivery_review_requires_reason_and_uncertain_state(self):
+    def test_manual_delivery_review_requires_reason_and_safe_states(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         review = next(
@@ -96,8 +96,9 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         )
         body = ast.get_source_segment(source, review)
         self.assertIn('Depends(admin_user)', body)
-        self.assertIn('delivery["status"] != "unknown"', body)
-        self.assertIn("status='unknown'", body)
+        self.assertIn('current_status == "pending"', body)
+        self.assertIn('data.outcome != "failed"', body)
+        self.assertIn('current_status == "unknown"', body)
         self.assertIn("data.reason.strip()", body)
         self.assertIn("delivery_manually_reviewed", body)
         self.assertIn("UPDATE sales_campaign_deliveries", body)
@@ -185,7 +186,7 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
     def test_review_route_rejects_active_or_resolved_delivery(self):
         from fastapi import HTTPException
 
-        for state in ("sending", "sent", "failed", "pending"):
+        for state in ("sending", "sent", "failed", "skipped"):
             connection = FakeConnection(state)
             endpoint = self.make_review_endpoint(connection)
             with self.subTest(state=state):
@@ -197,6 +198,36 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
                     )
                 self.assertEqual(raised.exception.status_code, 409)
                 self.assertFalse(connection.committed)
+
+        connection = FakeConnection("pending")
+        endpoint = self.make_review_endpoint(connection)
+        with self.assertRaises(HTTPException) as raised:
+            endpoint(
+                41,
+                DeliveryReview(outcome="sent", reason="Não existe confirmação de envio."),
+                admin={"id": 1},
+            )
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertFalse(connection.committed)
+
+    def test_pending_delivery_can_only_be_closed_as_failed_and_is_audited(self):
+        connection = FakeConnection("pending")
+        endpoint = self.make_review_endpoint(connection)
+        result = endpoint(
+            41,
+            DeliveryReview(outcome="failed", reason="Confirmei que o envio não começou."),
+            admin={"id": 1},
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(connection.committed)
+        update_params = [params for statement, params in connection.statements
+                         if "UPDATE sales_campaign_deliveries" in statement]
+        self.assertEqual(update_params[0][0], "failed")
+        self.assertEqual(update_params[0][-1], "pending")
+        audit_params = [params for statement, params in connection.statements
+                        if "INSERT INTO sales_agent_events" in statement]
+        self.assertEqual(len(audit_params), 1)
+        self.assertIn("delivery_manually_reviewed", audit_params[0])
 
     def test_review_route_returns_not_found_for_missing_delivery(self):
         from fastapi import HTTPException
