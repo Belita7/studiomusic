@@ -61,6 +61,17 @@
     <p id="deliveryStatus" class="muted"></p>
   </section>
   <section class="panel">
+    <div class="panel-head"><div><h2>Auditoria de entregas</h2><p>Consulta o resultado de cada tentativa. Estados incertos ou interrompidos exigem revisão manual.</p></div>
+      <select id="deliveryFilter" aria-label="Filtrar entregas">
+        <option value="all">Todos os estados</option><option value="sent">Confirmados</option><option value="failed">Falhas</option><option value="unknown">Incerto</option><option value="sending">Em processamento</option><option value="pending">Pendentes</option><option value="skipped">Ignorados</option>
+      </select></div>
+    <div class="stats delivery-stats">
+      <article><span>Confirmados</span><strong id="deliverySent">0</strong></article><article><span>Falhas</span><strong id="deliveryFailed">0</strong></article><article><span>Incertos</span><strong id="deliveryUnknown">0</strong></article><article><span>Em processamento</span><strong id="deliverySending">0</strong></article><article><span>Pendentes</span><strong id="deliveryPending">0</strong></article><article><span>Ignorados</span><strong id="deliverySkipped">0</strong></article>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>Contacto</th><th>Campanha</th><th>Estado</th><th>Tentativas</th><th>Última actualização</th><th>Detalhe</th></tr></thead><tbody id="deliveriesTable"><tr><td colspan="6">A carregar...</td></tr></tbody></table></div>
+    <p class="muted">Não há reenvio automático. Uma entrega “incerta” pode já ter sido aceite pelo servidor de email.</p>
+  </section>
+  <section class="panel">
     <div class="panel-head"><div><h2>Actividade recente</h2></div></div>
     <div id="events" class="events">A carregar...</div>
   </section>
