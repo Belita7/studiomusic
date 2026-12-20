@@ -155,7 +155,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 """, (data.name.strip(), email, data.company.strip(), data.country.strip(),
                       data.market, data.segment, data.source.strip(), data.website.strip(),
                       data.notes.strip(), data.consent_status, now, now))
-                lead_id = cur.lastrowid
+                lead_row = cur.fetchone()
+                lead_id = lead_row["id"] if lead_row else None
                 connection.execute("""
                     INSERT INTO sales_agent_events (lead_id,event_type,details)
                     VALUES (?,'lead_created','Contacto adicionado manualmente')
@@ -205,7 +206,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 VALUES (?,?,?,?,?,?,?,?) RETURNING id
             """, (data.name.strip(), data.market, data.segment, data.language,
                   data.subject.strip(), data.body.strip(), now, now))
-            campaign_id = cur.lastrowid
+            campaign_row = cur.fetchone()
+            campaign_id = campaign_row["id"] if campaign_row else None
             connection.execute("""
                 INSERT INTO sales_agent_events (campaign_id,event_type,details)
                 VALUES (?,'campaign_created','Campanha criada como rascunho')
