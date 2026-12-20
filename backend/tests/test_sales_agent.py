@@ -99,7 +99,7 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn('Depends(admin_user)', body)
         self.assertIn('current_status == "pending"', body)
         self.assertIn('data.outcome != "failed"', body)
-        self.assertIn('current_status == "unknown"', body)
+        self.assertIn('current_status != "unknown"', body)
         self.assertIn("data.reason.strip()", body)
         self.assertIn("delivery_manually_reviewed", body)
         self.assertIn("UPDATE sales_campaign_deliveries", body)
@@ -178,7 +178,10 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
         self.assertTrue(connection.committed)
         sql = " ".join(statement for statement, _ in connection.statements)
         self.assertIn("FOR UPDATE", sql)
-        self.assertIn("status='unknown'", sql)
+        self.assertIn("WHERE id=? AND status=?", sql)
+        update_params = [params for statement, params in connection.statements
+                         if "UPDATE sales_campaign_deliveries" in statement]
+        self.assertEqual(update_params[0][-1], "unknown")
         audit_params = [params for statement, params in connection.statements
                         if "INSERT INTO sales_agent_events" in statement]
         self.assertEqual(len(audit_params), 1)
