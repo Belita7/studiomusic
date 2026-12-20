@@ -6,6 +6,7 @@ on:
       - "backend/main.py"
       - "backend/sales_agent.py"
       - "frontend/sales-agent.js"
+      - "backend/tests/test_sales_agent.py"
       - ".github/workflows/sales-agent-checks.yml"
   push:
     branches:
@@ -30,5 +31,9 @@ jobs:
           node-version: "22"
       - name: Check Python syntax
         run: python -m py_compile backend/main.py backend/sales_agent.py
+      - name: Install test dependencies
+        run: pip install fastapi==0.141.1 pydantic==2.13.5
+      - name: Run Sales Agent regression tests
+        run: python -m unittest discover -s backend/tests -v
       - name: Check JavaScript syntax
         run: node --check frontend/sales-agent.js
