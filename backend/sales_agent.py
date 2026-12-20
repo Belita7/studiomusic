@@ -400,13 +400,22 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         if status not in allowed:
             raise HTTPException(status_code=400, detail="Estado de entrega inválido.")
         limit = max(1, min(limit, 500))
+        campaign_clause = " WHERE campaign_id=?" if campaign_id is not None else ""
+        campaign_params = (campaign_id,) if campaign_id is not None else ()
+        delivery_filters = []
+        delivery_params = []
+        if status != "all":
+            delivery_filters.append("d.status=?")
+            delivery_params.append(status)
+        if campaign_id is not None:
+            delivery_filters.append("d.campaign_id=?")
+            delivery_params.append(campaign_id)
+        delivery_where = " WHERE " + " AND ".join(delivery_filters) if delivery_filters else ""
         with get_connection() as connection:
-            counts = connection.execute("""
-                SELECT status, COUNT(*) AS total
-                FROM sales_campaign_deliveries
-                WHERE (? IS NULL OR campaign_id=?)
-                GROUP BY status
-            """, (campaign_id, campaign_id)).fetchall()
+            counts = connection.execute(
+                "SELECT status, COUNT(*) AS total FROM sales_campaign_deliveries" +
+                campaign_clause + " GROUP BY status", campaign_params
+            ).fetchall()
             rows = connection.execute("""
                 SELECT d.id, d.campaign_id, d.lead_id, d.status, d.attempts,
                        d.last_error, d.created_at, d.updated_at,
@@ -415,11 +424,10 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 FROM sales_campaign_deliveries d
                 JOIN sales_leads l ON l.id=d.lead_id
                 JOIN sales_campaigns c ON c.id=d.campaign_id
-                WHERE (?='all' OR d.status=?)
-                  AND (? IS NULL OR d.campaign_id=?)
+            """ + delivery_where + """
                 ORDER BY d.updated_at DESC, d.id DESC
                 LIMIT ?
-            """, (status, status, campaign_id, campaign_id, limit)).fetchall()
+            """, tuple(delivery_params + [limit])).fetchall()
         totals = {key: 0 for key in ("pending", "sending", "sent", "failed", "unknown", "skipped")}
         for row in counts:
             totals[row["status"]] = row["total"]
