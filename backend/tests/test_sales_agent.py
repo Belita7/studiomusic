@@ -69,6 +69,9 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn("reenvio automático bloqueado", body)
         self.assertIn("status='pending'", body)
         self.assertIn('"uncertain": uncertain', body)
+        self.assertIn("SET status='failed'", body)
+        self.assertIn("SET status='unknown'", body)
+        self.assertIn("campaign_send_interrupted", body)
 
 
     def test_delivery_audit_endpoint_is_admin_only_and_filters_states(self):
@@ -94,7 +97,8 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         )
         body = ast.get_source_segment(source, review)
         self.assertIn('Depends(admin_user)', body)
-        self.assertIn('("unknown", "sending")', body)
+        self.assertIn('delivery["status"] != "unknown"', body)
+        self.assertIn("status='unknown'", body)
         self.assertIn("data.reason.strip()", body)
         self.assertIn("delivery_manually_reviewed", body)
         self.assertIn("UPDATE sales_campaign_deliveries", body)
