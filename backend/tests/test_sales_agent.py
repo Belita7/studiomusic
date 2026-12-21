@@ -297,3 +297,25 @@ class SalesAgentRegressionSourceTests(unittest.TestCase):
         self.assertIn("verified_source_hosts =", source)
         self.assertNotIn('"tools": [{"google_search": {}}]', source)
         self.assertIn("parse_qs(parsed.query)", source)
+
+
+class PublicSearchFallbackTests(unittest.TestCase):
+    def test_duckduckgo_parser_accepts_html_and_lite_result_classes(self):
+        from sales_agent import _DuckDuckGoResultsParser
+        parser = _DuckDuckGoResultsParser()
+        parser.feed(
+            '<a class="result-link" href="https://example.org/lite">Lite title</a>'
+            '<td class="result-snippet">Lite snippet</td>'
+            '<a class="result__a" href="https://example.org/html">HTML title</a>'
+            '<div class="result__snippet">HTML snippet</div>'
+        )
+        self.assertEqual(len(parser.results), 2)
+        self.assertEqual(parser.results[0]["title"], "Lite title")
+        self.assertEqual(parser.results[1]["title"], "HTML title")
+
+    def test_public_search_has_independent_bing_fallback_and_safe_diagnostics(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("lite.duckduckgo.com/lite/", source)
+        self.assertIn("www.bing.com/search?format=rss", source)
+        self.assertIn("Nenhum fornecedor de pesquisa pública devolveu fontes", source)
+        self.assertIn("Os fornecedores de pesquisa pública não devolveram fontes", source)
