@@ -319,6 +319,94 @@ def _normalise_prospect_segment(value):
     return raw if raw in aliases else ""
 
 
+
+def _call_prospecting_ai(prompt):
+    """Use OpenRouter's free-model router first, with Gemini as an optional fallback."""
+    providers = []
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if openrouter_key:
+        providers.append(("openrouter", openrouter_key))
+    if gemini_key:
+        providers.append(("gemini", gemini_key))
+    if not providers:
+        raise HTTPException(status_code=503, detail="Configure OPENROUTER_API_KEY no Render. GEMINI_API_KEY também pode ser usada como alternativa.")
+
+    last_error = None
+    for provider, api_key in providers:
+        if provider == "openrouter":
+            endpoint = "https://openrouter.ai/api/v1/chat/completions"
+            payload = {
+                "model": os.getenv("OPENROUTER_MODEL", "openrouter/free"),
+                "messages": [
+                    {"role": "system", "content": "Responde apenas com JSON válido, sem Markdown."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 8192,
+                "response_format": {"type": "json_object"},
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + api_key,
+                "HTTP-Referer": "https://studiomusic-r63.pages.dev",
+                "X-Title": "StudioMusic.AI Sales Agent",
+            }
+        else:
+            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 8192},
+            }
+            headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+
+        request = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        try:
+            result = None
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        result = json.loads(response.read().decode("utf-8"))
+                    break
+                except urllib.error.HTTPError as retry_exc:
+                    last_error = retry_exc
+                    if retry_exc.code not in (429, 502, 503, 504) or attempt == 2:
+                        raise
+                    logger.warning("Provedor IA %s temporariamente indisponível (HTTP %s); tentativa %s/3.", provider, retry_exc.code, attempt + 1)
+                    time.sleep(attempt + 1)
+
+            if provider == "openrouter":
+                choices = result.get("choices") or []
+                message = (choices[0].get("message") or {}) if choices else {}
+                raw = message.get("content") or ""
+                if isinstance(raw, list):
+                    raw = "".join(part.get("text", "") for part in raw if isinstance(part, dict))
+                finish_reason = choices[0].get("finish_reason") if choices else None
+                logger.info("OpenRouter prospecção: modelo=%s, finish_reason=%s, resposta_chars=%s", result.get("model"), finish_reason, len(raw))
+            else:
+                candidate = (result.get("candidates") or [{}])[0]
+                parts = (candidate.get("content") or {}).get("parts") or []
+                raw = next((part.get("text", "") for part in parts if part.get("text")), "")
+                logger.info("Gemini prospecção fallback: finish_reason=%s, prompt_feedback=%s, resposta_chars=%s", candidate.get("finishReason"), result.get("promptFeedback"), len(raw))
+            if not raw.strip():
+                raise ValueError("O provedor IA devolveu uma resposta vazia.")
+            cleaned = raw.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3].strip()
+            # Validate JSON here so malformed output from OpenRouter triggers Gemini fallback.
+            json.loads(cleaned)
+            return raw, provider
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+            last_error = exc
+            logger.warning("Provedor IA %s falhou na prospecção (%s).", provider, type(exc).__name__)
+            continue
+
+    if last_error:
+        raise last_error
+    raise RuntimeError("Nenhum provedor de IA disponível.")
+
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
 
@@ -701,9 +789,6 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.post("/prospecting/search")
     def search_prospects(data: ProspectSearchRequest, admin=Depends(admin_user)):
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not api_key:
-            raise HTTPException(status_code=503, detail="A pesquisa inteligente precisa da variável GEMINI_API_KEY no Render. Nenhuma pesquisa foi executada.")
         segments = list(dict.fromkeys(data.segments))
         if not segments:
             raise HTTPException(status_code=400, detail="Selecciona pelo menos um segmento.")
@@ -770,35 +855,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             "Se não houver candidatos, devolve results vazio; não fabriques resultados. "
             "Responde apenas JSON no formato {\"results\":[...]}.\nFONTES:\n" + source_context
         )
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 8192}
-        }
-        request = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-            method="POST"
-        )
         try:
-            result = None
-            for attempt in range(3):
-                try:
-                    with urllib.request.urlopen(request, timeout=60) as response:
-                        result = json.loads(response.read().decode("utf-8"))
-                    break
-                except urllib.error.HTTPError as retry_exc:
-                    if retry_exc.code != 503 or attempt == 2:
-                        raise
-                    logger.warning("Gemini temporariamente indisponível (503); nova tentativa %s/2.", attempt + 1)
-                    time.sleep(attempt + 1)
-            candidate = (result.get("candidates") or [{}])[0]
-            parts = (candidate.get("content") or {}).get("parts") or []
-            raw = next((p.get("text", "") for p in parts if p.get("text")), "")
-            logger.info(
-                "Gemini prospecção: finish_reason=%s, prompt_feedback=%s, resposta_chars=%s, resposta_amostra=%s",
-                candidate.get("finishReason"), result.get("promptFeedback"), len(raw), raw[:1800].replace("\n", " "),
-            )
+            raw, ai_provider = _call_prospecting_ai(prompt)
+            logger.info("Prospecção analisada pelo provedor %s; resposta_amostra=%s", ai_provider, raw[:1800].replace("\n", " "))
             cleaned = raw.strip()
             if cleaned.startswith("```"):
                 cleaned = cleaned.split("\n", 1)[-1]
@@ -814,21 +873,23 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if not isinstance(items, list):
                 raise ValueError("Gemini não devolveu uma lista de candidatos.")
             items = [item for item in items if isinstance(item, dict)]
-            logger.info("Gemini prospecção: candidatos estruturados=%s", len(items))
+            logger.info("Prospecção IA: candidatos estruturados=%s", len(items))
             verified_source_urls = {str(item["url"]).rstrip("/") for item in unique_results}
             verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
+        except HTTPException:
+            raise
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
-            logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
+            logger.warning("Provedor IA prospecting HTTP %s: %s", exc.code, detail)
             if exc.code == 429:
-                raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida durante a análise IA. A pesquisa web pública foi concluída.")
-            if exc.code == 503:
-                raise HTTPException(status_code=503, detail="O Gemini está temporariamente sobrecarregado. Foram feitas novas tentativas; aguarda um pouco e tenta novamente.")
-            raise HTTPException(status_code=502, detail="O Gemini não conseguiu analisar os resultados da pesquisa pública.")
+                raise HTTPException(status_code=429, detail="O limite gratuito do provedor de IA foi atingido. Verifica a quota ou configura GEMINI_API_KEY como alternativa.")
+            if exc.code in (502, 503, 504):
+                raise HTTPException(status_code=503, detail="Os provedores de IA estão temporariamente indisponíveis. Foram feitas novas tentativas; tenta novamente mais tarde.")
+            raise HTTPException(status_code=502, detail="O provedor de IA não conseguiu analisar os resultados da pesquisa pública.")
         except (urllib.error.URLError, TimeoutError):
-            raise HTTPException(status_code=502, detail="Não foi possível contactar a pesquisa pública ou o Gemini.")
+            raise HTTPException(status_code=502, detail="Não foi possível contactar os provedores de IA.")
         except Exception as exc:
-            logger.warning("Resposta inválida na prospecção Gemini: %s", type(exc).__name__)
+            logger.warning("Resposta inválida na prospecção IA: %s", type(exc).__name__)
             raise HTTPException(status_code=502, detail="A IA devolveu resultados num formato inválido. Tenta uma pesquisa mais específica.")
         now = datetime.now(timezone.utc).isoformat()
         saved = []

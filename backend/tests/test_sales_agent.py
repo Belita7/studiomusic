@@ -289,14 +289,25 @@ class SalesAgentRegressionSourceTests(unittest.TestCase):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("LIKE '%%' || LOWER(?) || '%%'", source)
 
-    def test_prospecting_uses_public_search_without_google_grounding(self):
+    def test_prospecting_uses_openrouter_free_with_optional_gemini_fallback(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('os.getenv("OPENROUTER_API_KEY"', source)
+        self.assertIn('os.getenv("OPENROUTER_MODEL", "openrouter/free")', source)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", source)
         self.assertIn("models/gemini-3.5-flash-lite:generateContent", source)
+        self.assertIn('providers.append(("gemini", gemini_key))', source)
+        self.assertIn("_call_prospecting_ai(prompt)", source)
         self.assertIn("_search_public_web(query", source)
         self.assertIn("verified_source_urls =", source)
         self.assertIn("verified_source_hosts =", source)
         self.assertNotIn('"tools": [{"google_search": {}}]', source)
         self.assertIn("parse_qs(parsed.query)", source)
+
+    def test_openrouter_uses_json_mode_and_extracts_chat_completion_content(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"response_format": {"type": "json_object"}', source)
+        self.assertIn('message.get("content")', source)
+        self.assertIn('"Authorization": "Bearer " + api_key', source)
 
     def test_prospecting_queries_do_not_filter_for_our_own_brand(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
@@ -338,9 +349,9 @@ class PublicSearchFallbackTests(unittest.TestCase):
     def test_gemini_503_is_retried_and_reported_as_temporary_unavailability(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("for attempt in range(3):", source)
-        self.assertIn("retry_exc.code != 503", source)
+        self.assertIn("retry_exc.code not in (429, 502, 503, 504)", source)
         self.assertIn("time.sleep(attempt + 1)", source)
-        self.assertIn("O Gemini está temporariamente sobrecarregado", source)
+        self.assertIn("Os provedores de IA estão temporariamente indisponíveis", source)
 
 
 
