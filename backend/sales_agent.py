@@ -9,7 +9,7 @@ import smtplib
 import urllib.request
 import urllib.error
 import logging
-from urllib.parse import urlparse, quote_plus
+from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
 from datetime import datetime, timezone
@@ -235,7 +235,10 @@ def _search_public_web(query, limit=8):
         if target.startswith("//"):
             target = "https:" + target
         parsed = urlparse(target)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or "duckduckgo.com" in parsed.hostname:
+        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
+            target = parse_qs(parsed.query).get("uddg", [""])[0]
+            parsed = urlparse(target)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
             continue
         if target in seen:
             continue
