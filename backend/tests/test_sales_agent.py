@@ -300,9 +300,14 @@ class SalesAgentRegressionSourceTests(unittest.TestCase):
 
     def test_prospecting_queries_do_not_filter_for_our_own_brand(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
-        self.assertIn('queries.append(f\'"{label}" "{place}" contactos empresas artistas\')', source)
-        self.assertIn('music industry independent artists recording studios advertising agencies', source)
-        self.assertNotIn('f"{segment_labels[x]} {place} StudioMusic AI"', source)
+        self.assertIn('"estúdio de gravação"', source)
+        self.assertIn('"agência de publicidade"', source)
+        self.assertIn('"músico profissional"', source)
+        self.assertIn('"artista independente"', source)
+        self.assertIn('queries.append(f"{term} {place} música contacto")', source)
+        self.assertIn('queries.append(f"{term} {place} music artist business")', source)
+        self.assertIn('Analisa TODOS os títulos e excertos', source)
+        self.assertNotIn('StudioMusic AI"', source)
 
 
 class PublicSearchFallbackTests(unittest.TestCase):
