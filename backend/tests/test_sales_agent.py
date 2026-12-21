@@ -336,3 +336,23 @@ class PublicSearchFallbackTests(unittest.TestCase):
         self.assertIn("retry_exc.code != 503", source)
         self.assertIn("time.sleep(attempt + 1)", source)
         self.assertIn("O Gemini está temporariamente sobrecarregado", source)
+
+
+
+class ProspectNormalisationTests(unittest.TestCase):
+    def test_model_segment_labels_are_normalised_to_api_keys(self):
+        from sales_agent import _normalise_prospect_segment
+        cases = {
+            "estúdios de gravação": "studio",
+            "agências de publicidade": "agency",
+            "músicos profissionais": "artist_professional",
+            "artistas amadores": "artist_amateur",
+            "artist_professional": "artist_professional",
+        }
+        for supplied, expected in cases.items():
+            with self.subTest(supplied=supplied):
+                self.assertEqual(_normalise_prospect_segment(supplied), expected)
+
+    def test_unknown_model_segment_is_not_accepted(self):
+        from sales_agent import _normalise_prospect_segment
+        self.assertEqual(_normalise_prospect_segment("influencer"), "")
