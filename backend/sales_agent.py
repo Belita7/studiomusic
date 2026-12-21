@@ -866,14 +866,14 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if not isinstance(items, list):
                 raise ValueError("Gemini não devolveu uma lista de candidatos.")
             items = [item for item in items if isinstance(item, dict)]
-            logger.info("Gemini prospecção: candidatos estruturados=%s", len(items))
+            logger.info("Prospecção IA: candidatos estruturados=%s", len(items))
             verified_source_urls = {str(item["url"]).rstrip("/") for item in unique_results}
             verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
         except HTTPException:
             raise
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
-            logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
+            logger.warning("Provedor IA prospecting HTTP %s: %s", exc.code, detail)
             if exc.code == 429:
                 raise HTTPException(status_code=429, detail="O limite gratuito do provedor de IA foi atingido. Verifica a quota ou configura GEMINI_API_KEY como alternativa.")
             if exc.code in (502, 503, 504):
