@@ -351,7 +351,7 @@ class PublicSearchFallbackTests(unittest.TestCase):
         self.assertIn("for attempt in range(3):", source)
         self.assertIn("retry_exc.code not in (429, 502, 503, 504)", source)
         self.assertIn("time.sleep(attempt + 1)", source)
-        self.assertIn("O Gemini está temporariamente sobrecarregado", source)
+        self.assertIn("Os provedores de IA estão temporariamente indisponíveis", source)
 
 
 
