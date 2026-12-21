@@ -390,6 +390,13 @@ def _call_prospecting_ai(prompt):
                 logger.info("Gemini prospecção fallback: finish_reason=%s, prompt_feedback=%s, resposta_chars=%s", candidate.get("finishReason"), result.get("promptFeedback"), len(raw))
             if not raw.strip():
                 raise ValueError("O provedor IA devolveu uma resposta vazia.")
+            cleaned = raw.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3].strip()
+            # Validate JSON here so malformed output from OpenRouter triggers Gemini fallback.
+            json.loads(cleaned)
             return raw, provider
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as exc:
             last_error = exc
