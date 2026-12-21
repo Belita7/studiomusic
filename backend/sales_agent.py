@@ -9,7 +9,8 @@ import smtplib
 import urllib.request
 import urllib.error
 import logging
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote_plus, parse_qs
+from html.parser import HTMLParser
 from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Optional, Literal
@@ -191,6 +192,61 @@ class CampaignCreate(BaseModel):
     subject: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=12000)
 
+
+
+class _DuckDuckGoResultsParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.results = []
+        self.current = None
+        self.capture = None
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = set((attrs.get("class") or "").split())
+        if tag == "a" and "result__a" in classes:
+            self.current = {"url": attrs.get("href", ""), "title": ""}
+            self.capture = "title"
+        elif "result__snippet" in classes and self.results:
+            self.capture = "snippet"
+            self.results[-1]["snippet"] = ""
+    def handle_data(self, data):
+        if self.capture == "title" and self.current is not None:
+            self.current["title"] += data
+        elif self.capture == "snippet" and self.results:
+            self.results[-1]["snippet"] += data
+    def handle_endtag(self, tag):
+        if tag == "a" and self.capture == "title" and self.current is not None:
+            self.results.append({**self.current, "snippet": ""})
+            self.current = None
+            self.capture = None
+        elif self.capture == "snippet" and tag in ("td", "div"):
+            self.capture = None
+
+def _search_public_web(query, limit=8):
+    url = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; StudioMusicProspecting/1.0)"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        html = response.read().decode("utf-8", "ignore")
+    parser = _DuckDuckGoResultsParser()
+    parser.feed(html)
+    results, seen = [], set()
+    for item in parser.results:
+        target = item.get("url", "")
+        if target.startswith("//"):
+            target = "https:" + target
+        parsed = urlparse(target)
+        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
+            target = parse_qs(parsed.query).get("uddg", [""])[0]
+            parsed = urlparse(target)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            continue
+        if target in seen:
+            continue
+        seen.add(target)
+        results.append({"url": target, "title": item.get("title", "")[:300], "snippet": item.get("snippet", "")[:1000]})
+        if len(results) >= limit:
+            break
+    return results
 
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
@@ -591,24 +647,34 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         wanted = ", ".join(segment_labels[x] for x in segments)
         market = "Angola" if data.market == "angola" else "mercado internacional"
         place = data.country.strip() or ("Angola" if data.market == "angola" else "vários países")
+        queries = [f"{segment_labels[x]} {place} StudioMusic AI" for x in segments]
+        web_results = []
+        for query in queries:
+            try:
+                web_results.extend(_search_public_web(query, limit=max(4, data.limit)))
+            except Exception as exc:
+                logger.warning("Pesquisa web pública falhou: %s", type(exc).__name__)
+        unique_results, seen_urls = [], set()
+        for item in web_results:
+            if item["url"] not in seen_urls:
+                seen_urls.add(item["url"])
+                unique_results.append(item)
+        if not unique_results:
+            raise HTTPException(status_code=502, detail="A pesquisa pública não devolveu fontes. Tenta novamente mais tarde.")
+        source_context = json.dumps(unique_results[:60], ensure_ascii=False)
         prompt = (
-            "És um analista de prospecção B2B para StudioMusic.AI, uma plataforma de criação musical com IA. "
-            "Usa a pesquisa Google para encontrar potenciais clientes reais e verificáveis. "
-            f"Mercado: {market}. País/região prioritária: {place}. Segmentos: {wanted}. "
-            "Devolve até " + str(data.limit) + " resultados distintos, com prioridade a Angola quando o mercado for Angola. "
-            "Inclui apenas organizações, estúdios ou músicos com presença pública verificável. "
+            "És um analista de prospecção B2B para StudioMusic.AI. Analisa apenas os resultados públicos fornecidos. "
+            f"Mercado: {market}. País/região prioritária: {place}. Segmentos permitidos: {wanted}. "
+            "Selecciona até " + str(data.limit) + " oportunidades distintas e relevantes. "
             "Não inventes nomes, websites, emails, números, cargos nem factos. Não recolhas nem infiras emails. "
-            "Para músicos, distingue explicitamente profile_type 'professional' ou 'amateur'; para estúdios/agências usa 'organization'. "
-            "Explica em português, em 1-2 frases, porque poderá beneficiar do StudioMusic.AI. "
-            "Cada resultado deve incluir name, segment (studio|agency|artist_professional|artist_amateur), "
-            "country, website (URL oficial ou perfil público), source_url (URL da fonte que sustenta o resultado), "
-            "summary e fit_score (0-100). Se não encontrares fonte verificável, omite o resultado. "
-            "Responde apenas com JSON válido no formato {\"results\":[...]}; não incluas emails."
+            "Só podes usar URLs presentes nas fontes. Para músicos, profile_type professional ou amateur; para estúdios/agências organization. "
+            "Explica em português a adequação ao StudioMusic.AI. Cada resultado inclui name, segment, country, website, "
+            "source_url (URL exacta de uma fonte), summary e fit_score (0-100). Omite resultados não comprovados. "
+            "Responde apenas com JSON válido no formato {\"results\":[...]}; não incluas emails.\nFONTES:\n" + source_context
         )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "tools": [{"google_search": {}}],
-            "generationConfig": {"temperature": 0.2}
+            "generationConfig": {"responseMimeType": "application/json"}
         }
         request = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
@@ -622,19 +688,17 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             candidate = (result.get("candidates") or [{}])[0]
             parts = (candidate.get("content") or {}).get("parts") or []
             raw = next((p.get("text", "") for p in parts if p.get("text")), "")
-            parsed = json.loads(raw.strip())
-            items = parsed.get("results", [])
-            grounding = candidate.get("groundingMetadata") or {}
-            verified_source_urls = {str((chunk.get("web") or {}).get("uri") or "").rstrip("/") for chunk in grounding.get("groundingChunks", []) if (chunk.get("web") or {}).get("uri")}
+            items = json.loads(raw.strip()).get("results", [])
+            verified_source_urls = {str(item["url"]).rstrip("/") for item in unique_results}
             verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
             logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
             if exc.code == 429:
-                raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida. Tenta novamente mais tarde.")
-            raise HTTPException(status_code=502, detail="O serviço Gemini/Google Search não conseguiu concluir a pesquisa.")
+                raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida durante a análise IA. A pesquisa web pública foi concluída.")
+            raise HTTPException(status_code=502, detail="O Gemini não conseguiu analisar os resultados da pesquisa pública.")
         except (urllib.error.URLError, TimeoutError):
-            raise HTTPException(status_code=502, detail="Não foi possível contactar o serviço de pesquisa.")
+            raise HTTPException(status_code=502, detail="Não foi possível contactar a pesquisa pública ou o Gemini.")
         except Exception as exc:
             logger.warning("Resposta inválida na prospecção Gemini: %s", type(exc).__name__)
             raise HTTPException(status_code=502, detail="A IA devolveu resultados num formato inválido. Tenta uma pesquisa mais específica.")
