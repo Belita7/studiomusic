@@ -319,3 +319,14 @@ class PublicSearchFallbackTests(unittest.TestCase):
         self.assertIn("www.bing.com/search?format=rss", source)
         self.assertIn("Nenhum fornecedor de pesquisa pública devolveu fontes", source)
         self.assertIn("Os fornecedores de pesquisa pública não devolveram fontes", source)
+
+    def test_prospecting_audit_uses_single_item_parameter_tuple(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"Pesquisa IA: " + str(len(saved)) + " novas oportunidades; mercado " + data.market + ".",))', source)
+
+    def test_gemini_503_is_retried_and_reported_as_temporary_unavailability(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("for attempt in range(3):", source)
+        self.assertIn("retry_exc.code != 503", source)
+        self.assertIn("time.sleep(attempt + 1)", source)
+        self.assertIn("O Gemini está temporariamente sobrecarregado", source)
