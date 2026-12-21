@@ -298,6 +298,12 @@ class SalesAgentRegressionSourceTests(unittest.TestCase):
         self.assertNotIn('"tools": [{"google_search": {}}]', source)
         self.assertIn("parse_qs(parsed.query)", source)
 
+    def test_prospecting_queries_do_not_filter_for_our_own_brand(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('queries.append(f\'"{label}" "{place}" contactos empresas artistas\')', source)
+        self.assertIn('music industry independent artists recording studios advertising agencies', source)
+        self.assertNotIn('f"{segment_labels[x]} {place} StudioMusic AI"', source)
+
 
 class PublicSearchFallbackTests(unittest.TestCase):
     def test_duckduckgo_parser_accepts_html_and_lite_result_classes(self):
