@@ -768,7 +768,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             "Devolve até " + str(data.limit) + " candidatos distintos, ordenados por relevância. "
             "Cada item: name, segment, country, website, source_url, summary, fit_score. "
             "Se não houver candidatos, devolve results vazio; não fabriques resultados. "
-            "Responde apenas JSON no formato {\\"results\\":[...]}.\\nFONTES:\\n" + source_context
+            "Responde apenas JSON no formato {\"results\":[...]}.\nFONTES:\n" + source_context
         )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
