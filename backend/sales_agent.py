@@ -797,11 +797,11 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raw = next((p.get("text", "") for p in parts if p.get("text")), "")
             logger.info(
                 "Gemini prospecção: finish_reason=%s, prompt_feedback=%s, resposta_chars=%s, resposta_amostra=%s",
-                candidate.get("finishReason), result.get("promptFeedback"), len(raw), raw[:1800].replace("\\n", " "),
+                candidate.get("finishReason"), result.get("promptFeedback"), len(raw), raw[:1800].replace("\\n", " "),
             )
             cleaned = raw.strip()
             if cleaned.startswith("```"):
-                cleaned = cleaned.split("\\n", 1)[-1]
+                cleaned = cleaned.split("\n", 1)[-1]
                 if cleaned.endswith("```"):
                     cleaned = cleaned[:-3].strip()
             parsed_response = json.loads(cleaned)
