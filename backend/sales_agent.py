@@ -9,6 +9,7 @@ import smtplib
 import urllib.request
 import urllib.error
 import logging
+import time
 from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
@@ -735,8 +736,17 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             method="POST"
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                result = json.loads(response.read().decode("utf-8"))
+            result = None
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        result = json.loads(response.read().decode("utf-8"))
+                    break
+                except urllib.error.HTTPError as retry_exc:
+                    if retry_exc.code != 503 or attempt == 2:
+                        raise
+                    logger.warning("Gemini temporariamente indisponível (503); nova tentativa %s/2.", attempt + 1)
+                    time.sleep(attempt + 1)
             candidate = (result.get("candidates") or [{}])[0]
             parts = (candidate.get("content") or {}).get("parts") or []
             raw = next((p.get("text", "") for p in parts if p.get("text")), "")
@@ -748,6 +758,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
             if exc.code == 429:
                 raise HTTPException(status_code=429, detail="A quota gratuita do Gemini foi atingida durante a análise IA. A pesquisa web pública foi concluída.")
+            if exc.code == 503:
+                raise HTTPException(status_code=503, detail="O Gemini está temporariamente sobrecarregado. Foram feitas novas tentativas; aguarda um pouco e tenta novamente.")
             raise HTTPException(status_code=502, detail="O Gemini não conseguiu analisar os resultados da pesquisa pública.")
         except (urllib.error.URLError, TimeoutError):
             raise HTTPException(status_code=502, detail="Não foi possível contactar a pesquisa pública ou o Gemini.")
@@ -792,7 +804,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             connection.execute("""
                 INSERT INTO sales_agent_events (event_type,details)
                 VALUES ('prospecting_search',?)
-            """, ("Pesquisa IA: " + str(len(saved)) + " novas oportunidades; mercado " + data.market + "."))
+            """, ("Pesquisa IA: " + str(len(saved)) + " novas oportunidades; mercado " + data.market + ".",))
             connection.commit()
         return {"success": True, "found": len(items), "saved": len(saved), "prospects": saved,
                 "message": "Os resultados são oportunidades para revisão; não são contactos autorizados para email."}
