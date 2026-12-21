@@ -869,6 +869,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             logger.info("Gemini prospecção: candidatos estruturados=%s", len(items))
             verified_source_urls = {str(item["url"]).rstrip("/") for item in unique_results}
             verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
+        except HTTPException:
+            raise
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "ignore")[:300]
             logger.warning("Gemini prospecting HTTP %s: %s", exc.code, detail)
