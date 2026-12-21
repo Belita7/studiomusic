@@ -289,8 +289,11 @@ class SalesAgentRegressionSourceTests(unittest.TestCase):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("LIKE '%%' || LOWER(?) || '%%'", source)
 
-    def test_prospecting_uses_recommended_gemini_model_and_grounding_hosts(self):
+    def test_prospecting_uses_public_search_without_google_grounding(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("models/gemini-3.5-flash-lite:generateContent", source)
+        self.assertIn("_search_public_web(query", source)
         self.assertIn("verified_source_urls =", source)
         self.assertIn("verified_source_hosts =", source)
+        self.assertNotIn('"tools": [{"google_search": {}}]', source)
+        self.assertIn("parse_qs(parsed.query)", source)
