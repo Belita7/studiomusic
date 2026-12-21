@@ -718,17 +718,21 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         wanted = ", ".join(segment_labels[x] for x in segments)
         market = "Angola" if data.market == "angola" else "mercado internacional"
         place = data.country.strip() or ("Angola" if data.market == "angola" else "vários países")
-        # Prospect discovery must search for the prospects themselves, not our brand.
-        # Mentioning StudioMusic AI here narrows results to pages already discussing us.
+        # Use short, varied searches: long quoted phrases often suppress useful local results.
+        query_terms = {
+            "studio": ["estúdio de gravação", "produtor musical", "recording studio"],
+            "agency": ["agência de publicidade", "agência de comunicação", "advertising agency"],
+            "artist_professional": ["músico profissional", "cantor artista", "professional musician"],
+            "artist_amateur": ["artista independente", "músico independente", "independent musician"],
+        }
         queries = []
         for segment in segments:
-            label = segment_labels[segment]
-            if data.market == "angola":
-                queries.append(f'"{label}" "{place}" contactos empresas artistas')
-            elif data.market == "international":
-                queries.append(f'"{label}" music industry independent artists recording studios advertising agencies')
-            else:
-                queries.append(f'"{label}" {place} music industry')
+            for term in query_terms[segment]:
+                if data.market == "angola":
+                    queries.append(f"{term} {place} música contacto")
+                else:
+                    queries.append(f"{term} {place} music artist business")
+        queries = queries[:12]
 
         web_results = []
         for query in queries:
@@ -744,19 +748,31 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         if not unique_results:
             raise HTTPException(status_code=502, detail="Os fornecedores de pesquisa pública não devolveram fontes. O sistema tentou DuckDuckGo e Bing; tenta novamente mais tarde.")
         source_context = json.dumps(unique_results[:60], ensure_ascii=False)
+        source_sample = [
+            {"title": item.get("title", "")[:180], "host": urlparse(item["url"]).hostname}
+            for item in unique_results[:12]
+        ]
+        logger.info("Prospecção: amostra de fontes enviada à IA: %s", json.dumps(source_sample, ensure_ascii=False))
         prompt = (
-            "És um analista de prospecção B2B para StudioMusic.AI. Analisa apenas os resultados públicos fornecidos. "
-            f"Mercado: {market}. País/região prioritária: {place}. Segmentos permitidos: {wanted}. "
-            "Selecciona até " + str(data.limit) + " oportunidades distintas e relevantes. "
-            "Não inventes nomes, websites, emails, números, cargos nem factos. Não recolhas nem infiras emails. "
-            "Só podes usar URLs presentes nas fontes. Para músicos, profile_type professional ou amateur; para estúdios/agências organization. "
-            "Explica em português a adequação ao StudioMusic.AI. Cada resultado inclui name, segment, country, website, "
-            "source_url (URL exacta de uma fonte), summary e fit_score (0-100). Omite resultados não comprovados. "
-            "Responde apenas com JSON válido no formato {\"results\":[...]}; não incluas emails.\nFONTES:\n" + source_context
+            "És um investigador B2B experiente. Identifica organizações e artistas reais que possam beneficiar "
+            "de produção musical, gravação, criação de música para publicidade ou promoção musical. "
+            f"Mercado: {market}. Região prioritária: {place}. Segmentos permitidos: {wanted}. "
+            "Analisa TODOS os títulos e excertos; não exijas que a página mencione StudioMusic.AI. "
+            "Uma fonte pode identificar um candidato pelo nome no título ou excerto, mesmo que seja uma lista, "
+            "directório, notícia, página social pública ou catálogo profissional. "
+            "Inclui apenas candidatos cujo nome e ligação ao segmento estejam apoiados pelo texto fornecido. "
+            "Não inventes nomes, emails, telefones, cargos, websites ou factos. Nunca infiras contactos. "
+            "A URL source_url tem de ser exactamente uma das URLs fornecidas. website pode ficar vazio se não estiver comprovado. "
+            "Usa segment exactamente: studio, agency, artist_professional ou artist_amateur. "
+            "Para músicos inclui artistas identificáveis, não géneros musicais nem páginas genéricas. "
+            "Devolve até " + str(data.limit) + " candidatos distintos, ordenados por relevância. "
+            "Cada item: name, segment, country, website, source_url, summary, fit_score. "
+            "Se não houver candidatos, devolve results vazio; não fabriques resultados. "
+            "Responde apenas JSON no formato {\"results\":[...]}.\nFONTES:\n" + source_context
         )
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 8192}
         }
         request = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
@@ -779,7 +795,26 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             candidate = (result.get("candidates") or [{}])[0]
             parts = (candidate.get("content") or {}).get("parts") or []
             raw = next((p.get("text", "") for p in parts if p.get("text")), "")
-            items = json.loads(raw.strip()).get("results", [])
+            logger.info(
+                "Gemini prospecção: finish_reason=%s, prompt_feedback=%s, resposta_chars=%s, resposta_amostra=%s",
+                candidate.get("finishReason"), result.get("promptFeedback"), len(raw), raw[:1800].replace("\n", " "),
+            )
+            cleaned = raw.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3].strip()
+            parsed_response = json.loads(cleaned)
+            if isinstance(parsed_response, list):
+                items = parsed_response
+            elif isinstance(parsed_response, dict):
+                items = parsed_response.get("results") or parsed_response.get("prospects") or []
+            else:
+                items = []
+            if not isinstance(items, list):
+                raise ValueError("Gemini não devolveu uma lista de candidatos.")
+            items = [item for item in items if isinstance(item, dict)]
+            logger.info("Gemini prospecção: candidatos estruturados=%s", len(items))
             verified_source_urls = {str(item["url"]).rstrip("/") for item in unique_results}
             verified_source_hosts = {urlparse(url).hostname for url in verified_source_urls if urlparse(url).hostname}
         except urllib.error.HTTPError as exc:
