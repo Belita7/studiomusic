@@ -195,25 +195,29 @@ class CampaignCreate(BaseModel):
 
 
 class _DuckDuckGoResultsParser(HTMLParser):
+    """Accept both the classic DuckDuckGo HTML and its lite result markup."""
     def __init__(self):
         super().__init__()
         self.results = []
         self.current = None
         self.capture = None
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         classes = set((attrs.get("class") or "").split())
-        if tag == "a" and "result__a" in classes:
+        if tag == "a" and classes.intersection({"result__a", "result-link"}):
             self.current = {"url": attrs.get("href", ""), "title": ""}
             self.capture = "title"
-        elif "result__snippet" in classes and self.results:
+        elif classes.intersection({"result__snippet", "result-snippet"}) and self.results:
             self.capture = "snippet"
             self.results[-1]["snippet"] = ""
+
     def handle_data(self, data):
         if self.capture == "title" and self.current is not None:
             self.current["title"] += data
         elif self.capture == "snippet" and self.results:
             self.results[-1]["snippet"] += data
+
     def handle_endtag(self, tag):
         if tag == "a" and self.capture == "title" and self.current is not None:
             self.results.append({**self.current, "snippet": ""})
@@ -222,31 +226,79 @@ class _DuckDuckGoResultsParser(HTMLParser):
         elif self.capture == "snippet" and tag in ("td", "div"):
             self.capture = None
 
-def _search_public_web(query, limit=8):
-    url = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; StudioMusicProspecting/1.0)"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        html = response.read().decode("utf-8", "ignore")
-    parser = _DuckDuckGoResultsParser()
-    parser.feed(html)
+
+def _normalise_public_results(items, limit):
     results, seen = [], set()
-    for item in parser.results:
-        target = item.get("url", "")
+    for item in items:
+        target = (item.get("url") or "").strip()
         if target.startswith("//"):
             target = "https:" + target
         parsed = urlparse(target)
         if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
             target = parse_qs(parsed.query).get("uddg", [""])[0]
             parsed = urlparse(target)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            continue
-        if target in seen:
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or target in seen:
             continue
         seen.add(target)
-        results.append({"url": target, "title": item.get("title", "")[:300], "snippet": item.get("snippet", "")[:1000]})
+        results.append({"url": target, "title": item.get("title", "")[:300],
+                        "snippet": item.get("snippet", "")[:1000]})
         if len(results) >= limit:
             break
     return results
+
+
+def _search_public_web(query, limit=8):
+    """Search independent public indexes; a provider failure must not end prospecting."""
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; StudioMusicProspecting/1.0)"}
+    failures = []
+    providers = (
+        ("duckduckgo_html", "https://html.duckduckgo.com/html/?q=" + quote_plus(query), "html"),
+        ("duckduckgo_lite", "https://lite.duckduckgo.com/lite/?q=" + quote_plus(query), "html"),
+    )
+    for provider, url, kind in providers:
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(request, timeout=15) as response:
+                body = response.read().decode("utf-8", "ignore")
+            parser = _DuckDuckGoResultsParser()
+            parser.feed(body)
+            results = _normalise_public_results(parser.results, limit)
+            if results:
+                logger.info("Prospecção: %s devolveu %s fontes.", provider, len(results))
+                return results
+            failures.append(provider + ":zero_results")
+        except urllib.error.HTTPError as exc:
+            failures.append(provider + ":http_" + str(exc.code))
+        except Exception as exc:
+            failures.append(provider + ":" + type(exc).__name__)
+
+    # Bing's RSS endpoint is a separate fallback and has a simple, stable XML shape.
+    try:
+        import xml.etree.ElementTree as ET
+        url = "https://www.bing.com/search?format=rss&q=" + quote_plus(query)
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = response.read()
+        root = ET.fromstring(body)
+        items = []
+        for node in root.findall(".//item"):
+            items.append({
+                "url": (node.findtext("link") or "").strip(),
+                "title": (node.findtext("title") or "").strip(),
+                "snippet": (node.findtext("description") or "").strip(),
+            })
+        results = _normalise_public_results(items, limit)
+        if results:
+            logger.info("Prospecção: bing_rss devolveu %s fontes.", len(results))
+            return results
+        failures.append("bing_rss:zero_results")
+    except urllib.error.HTTPError as exc:
+        failures.append("bing_rss:http_" + str(exc.code))
+    except Exception as exc:
+        failures.append("bing_rss:" + type(exc).__name__)
+
+    logger.warning("Nenhum fornecedor de pesquisa pública devolveu fontes (%s).", ", ".join(failures))
+    return []
 
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
@@ -653,14 +705,14 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             try:
                 web_results.extend(_search_public_web(query, limit=max(4, data.limit)))
             except Exception as exc:
-                logger.warning("Pesquisa web pública falhou: %s", type(exc).__name__)
+                logger.warning("Pesquisa web pública falhou para uma consulta (%s).", type(exc).__name__)
         unique_results, seen_urls = [], set()
         for item in web_results:
             if item["url"] not in seen_urls:
                 seen_urls.add(item["url"])
                 unique_results.append(item)
         if not unique_results:
-            raise HTTPException(status_code=502, detail="A pesquisa pública não devolveu fontes. Tenta novamente mais tarde.")
+            raise HTTPException(status_code=502, detail="Os fornecedores de pesquisa pública não devolveram fontes. O sistema tentou DuckDuckGo e Bing; tenta novamente mais tarde.")
         source_context = json.dumps(unique_results[:60], ensure_ascii=False)
         prompt = (
             "És um analista de prospecção B2B para StudioMusic.AI. Analisa apenas os resultados públicos fornecidos. "
