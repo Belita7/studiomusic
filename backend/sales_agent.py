@@ -10,6 +10,7 @@ import urllib.request
 import urllib.error
 import logging
 import time
+import unicodedata
 from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
@@ -303,7 +304,9 @@ def _search_public_web(query, limit=8):
 
 def _normalise_prospect_segment(value):
     """Map model wording to the stable segment keys used by the API and database."""
-    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    raw = unicodedata.normalize("NFKD", str(value or "").strip().lower())
+    raw = "".join(char for char in raw if not unicodedata.combining(char))
+    raw = raw.replace("-", "_").replace(" ", "_")
     aliases = {
         "studio": {"studio", "studios", "recording_studio", "recording_studios", "estudio", "estudios", "estudio_de_gravacao", "estudios_de_gravacao", "produtor", "produtores", "producer", "producers"},
         "agency": {"agency", "agencies", "advertising_agency", "advertising_agencies", "agencia", "agencias", "agencia_de_publicidade", "agencias_de_publicidade"},
