@@ -10,6 +10,7 @@ import urllib.request
 import urllib.error
 import logging
 import time
+import unicodedata
 from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
@@ -300,6 +301,23 @@ def _search_public_web(query, limit=8):
 
     logger.warning("Nenhum fornecedor de pesquisa pública devolveu fontes (%s).", ", ".join(failures))
     return []
+
+def _normalise_prospect_segment(value):
+    """Map model wording to the stable segment keys used by the API and database."""
+    raw = unicodedata.normalize("NFKD", str(value or "").strip().lower())
+    raw = "".join(char for char in raw if not unicodedata.combining(char))
+    raw = raw.replace("-", "_").replace(" ", "_")
+    aliases = {
+        "studio": {"studio", "studios", "recording_studio", "recording_studios", "estudio", "estudios", "estudio_de_gravacao", "estudios_de_gravacao", "produtor", "produtores", "producer", "producers"},
+        "agency": {"agency", "agencies", "advertising_agency", "advertising_agencies", "agencia", "agencias", "agencia_de_publicidade", "agencias_de_publicidade"},
+        "artist_professional": {"artist_professional", "professional_artist", "professional_musician", "musician_professional", "musicos_profissionais", "musico_profissional", "artista_profissional", "artistas_profissionais"},
+        "artist_amateur": {"artist_amateur", "amateur_artist", "amateur_musician", "musician_amateur", "musicos_amadores", "musico_amador", "artista_amador", "artistas_amadores", "independent_artist", "independent_musician"}
+    }
+    for key, values in aliases.items():
+        if raw in values:
+            return key
+    return raw if raw in aliases else ""
+
 
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
@@ -779,19 +797,24 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raise HTTPException(status_code=502, detail="A IA devolveu resultados num formato inválido. Tenta uma pesquisa mais específica.")
         now = datetime.now(timezone.utc).isoformat()
         saved = []
+        skipped_invalid = 0
+        skipped_unverified = 0
+        duplicates = 0
         with get_connection() as connection:
             for item in items[:data.limit]:
                 name = str(item.get("name") or "").strip()[:180]
-                segment = str(item.get("segment") or "").strip()
+                segment = _normalise_prospect_segment(item.get("segment"))
                 country = str(item.get("country") or place).strip()[:100]
                 website = str(item.get("website") or "").strip()[:500]
                 source_url = str(item.get("source_url") or "").strip()[:1000]
                 if segment not in segments or len(name) < 2:
+                    skipped_invalid += 1
                     continue
                 if website and not website.startswith(("https://", "http://")):
                     website = ""
                 source_host = urlparse(source_url).hostname if source_url.startswith(("https://", "http://")) else None
                 if not source_host or source_host not in verified_source_hosts:
+                    skipped_unverified += 1
                     continue
                 source_url = next((url for url in verified_source_urls if urlparse(url).hostname == source_host), source_url)
                 try:
@@ -812,12 +835,17 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     saved.append({"id": row["id"], "name": name, "segment": segment, "country": country,
                                   "website": website, "source_url": source_url, "summary": str(item.get("summary") or "")[:1500],
                                   "fit_score": score, "profile_type": profile_type, "status": "new"})
+                else:
+                    duplicates += 1
+            logger.info("Prospecção analisada: fontes=%s, candidatos_IA=%s, guardados=%s, segmento_inválido=%s, fonte_inválida=%s, duplicados=%s", len(unique_results), len(items), len(saved), skipped_invalid, skipped_unverified, duplicates)
             connection.execute("""
                 INSERT INTO sales_agent_events (event_type,details)
                 VALUES ('prospecting_search',?)
             """, ("Pesquisa IA: " + str(len(saved)) + " novas oportunidades; mercado " + data.market + ".",))
             connection.commit()
-        return {"success": True, "found": len(items), "saved": len(saved), "prospects": saved,
+        return {"success": True, "sources": len(unique_results), "found": len(items), "saved": len(saved),
+                "skipped_invalid": skipped_invalid, "skipped_unverified": skipped_unverified, "duplicates": duplicates,
+                "prospects": saved,
                 "message": "Os resultados são oportunidades para revisão; não são contactos autorizados para email."}
 
     @router.get("/prospecting")
