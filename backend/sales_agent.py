@@ -700,7 +700,18 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         wanted = ", ".join(segment_labels[x] for x in segments)
         market = "Angola" if data.market == "angola" else "mercado internacional"
         place = data.country.strip() or ("Angola" if data.market == "angola" else "vários países")
-        queries = [f"{segment_labels[x]} {place} StudioMusic AI" for x in segments]
+        # Prospect discovery must search for the prospects themselves, not our brand.
+        # Mentioning StudioMusic AI here narrows results to pages already discussing us.
+        queries = []
+        for segment in segments:
+            label = segment_labels[segment]
+            if data.market == "angola":
+                queries.append(f'"{label}" "{place}" contactos empresas artistas')
+            elif data.market == "international":
+                queries.append(f'"{label}" music industry independent artists recording studios advertising agencies')
+            else:
+                queries.append(f'"{label}" {place} music industry')
+
         web_results = []
         for query in queries:
             try:
