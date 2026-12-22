@@ -428,7 +428,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                        COUNT(*) FILTER (WHERE status='new') AS new_count,
                        COUNT(*) FILTER (WHERE status='interested') AS interested,
                        COUNT(*) FILTER (WHERE status='customer') AS customers,
-                       COUNT(*) FILTER (WHERE consent_status='opted_in' AND do_not_contact=FALSE) AS eligible
+                       COUNT(*) FILTER (WHERE consent_status='opted_in' AND do_not_contact=FALSE AND status<>'disqualified' AND email IS NOT NULL AND BTRIM(email) <> '') AS eligible
                 FROM sales_leads
             """).fetchone()
             campaigns = connection.execute("""
