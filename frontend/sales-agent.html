@@ -37,6 +37,7 @@
       <label>Número máximo de resultados<select name="limit"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>
       <div class="wide"><button id="prospectingBtn" type="submit">Pesquisar potenciais clientes com IA</button></div>
     </form>
+    <div id="prospectingProgress" class="search-progress" role="status" aria-live="polite" hidden><div class="search-progress-track" role="progressbar" aria-label="Pesquisa de potenciais clientes em curso"><span></span></div><p id="prospectingProgressText">A preparar a pesquisa...</p></div>
     <p class="muted">A pesquisa consulta fontes públicas e usa o fornecedor de IA configurado no servidor (OpenRouter, com Gemini como alternativa quando disponível). Os resultados precisam de revisão humana. Um email público não equivale a consentimento para campanhas.</p>
     <div id="prospectingDiagnostics" aria-live="polite"><p class="muted">O diagnóstico detalhado aparecerá aqui após cada pesquisa.</p></div>
     <div id="prospectingResults" aria-live="polite"><p class="muted">Ainda não existem oportunidades pesquisadas.</p></div>
