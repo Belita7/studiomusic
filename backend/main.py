@@ -508,7 +508,7 @@ app.add_middleware(
     allow_origins=CORS_ALLOWED_ORIGINS,
     # Permite previews do mesmo projecto Cloudflare Pages sem abrir CORS
     # a domínios externos. Ex.: <branch>.studiomusic-r63.pages.dev
-    allow_origin_regex=r"^https://[a-z0-9-]+\\.studiomusic-r63\\.pages\\.dev$",
+    allow_origin_regex=r"^https://[a-z0-9-]+\.studiomusic-r63\.pages\.dev$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
