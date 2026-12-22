@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101114">
+<title>Autorização de email · StudioMusic.AI</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101114;color:#f4f4f5}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px}
+main{width:min(100%,560px);background:#1b1c21;border:1px solid #343640;border-radius:18px;padding:28px;box-shadow:0 18px 60px #0005}
+.eyebrow{color:#b7a3ff;font-size:12px;letter-spacing:.14em;font-weight:700}h1{font-size:26px;margin:10px 0}p{line-height:1.6;color:#c9c9d1}.notice{background:#252630;padding:14px;border-radius:10px;margin:18px 0}
+label{display:flex;gap:12px;align-items:flex-start;line-height:1.5;margin:20px 0}input{width:20px;height:20px;flex:none;accent-color:#9b83ff}
+button{width:100%;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:15px;background:#8e78ef;color:#fff}button:disabled{opacity:.4}#feedback{min-height:24px;margin-top:16px;color:#d5caff}
+a{color:#c6b6ff}
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">STUDIOMUSIC.AI</div>
+<h1>Autorização para receber emails</h1>
+<p id="intro">A validar o pedido de autorização...</p>
+<div class="notice">
+<strong>O que está a autorizar?</strong>
+<p>Ao aceitar, permite que a StudioMusic.AI lhe envie por email novidades sobre a plataforma, demonstrações, funcionalidades, oportunidades e comunicações comerciais relacionadas com os seus serviços.</p>
+<p>A autorização é voluntária. Pode retirar o consentimento a qualquer momento, respondendo a uma mensagem da StudioMusic.AI ou contactando-nos através do nosso website.</p>
+</div>
+<form id="consentForm" hidden>
+<label><input id="accepted" type="checkbox" required><span>Confirmo que quero receber comunicações comerciais e novidades da StudioMusic.AI por email. Compreendo que posso retirar esta autorização a qualquer momento.</span></label>
+<button id="submit" type="submit" disabled>Confirmar a minha autorização</button>
+</form>
+<div id="feedback" role="status" aria-live="polite"></div>
+<p><a href="https://studiomusic-r63.pages.dev/">Visitar StudioMusic.AI</a></p>
+</main>
+<script>
+"use strict";
+const API="https://studiomusic.onrender.com/api/admin/sales-agent";
+const token=new URLSearchParams(location.search).get("token")||"";
+const form=document.getElementById("consentForm"),accepted=document.getElementById("accepted"),submit=document.getElementById("submit"),feedback=document.getElementById("feedback"),intro=document.getElementById("intro");
+const consentText="Confirmo que quero receber comunicações comerciais e novidades da StudioMusic.AI por email. Compreendo que posso retirar esta autorização a qualquer momento.";
+accepted.addEventListener("change",()=>submit.disabled=!accepted.checked);
+async function load(){if(!token){intro.textContent="O link está incompleto.";return}try{const r=await fetch(API+"/consent/"+encodeURIComponent(token));const d=await r.json();if(!r.ok)throw new Error(d.detail||"Não foi possível validar o pedido.");intro.textContent="Este pedido de autorização foi preparado para "+(d.contact_name||"o destinatário")+(d.company?" — "+d.company:"")+". A decisão é sua e não existe qualquer obrigação de aceitar.";form.hidden=false;}catch(e){intro.textContent=e.message;}}
+form.addEventListener("submit",async e=>{e.preventDefault();if(!accepted.checked)return;submit.disabled=true;feedback.textContent="A registar a sua autorização...";try{const r=await fetch(API+"/consent/"+encodeURIComponent(token),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accepted:true,consent_text:consentText})});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Não foi possível registar a autorização.");form.hidden=true;feedback.textContent=d.message||"Autorização registada com sucesso.";}catch(err){feedback.textContent=err.message;submit.disabled=false;}});
+load();
+</script>
+</body>
+</html>
