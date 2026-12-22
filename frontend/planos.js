@@ -346,7 +346,7 @@ if (confirmPaymentBtn) {
                 paymentInfo += ` Envia ${data.crypto_amount} USDC na rede ${data.network} para a carteira ${data.wallet_address}.`;
             }
             if (data.transfer_amount_usd) {
-                paymentInfo += ` Envia ${data.transfer_amount_usd} USD através da UniFi. Taxa usada: ${data.aoa_per_usd} AOA/USD.`;
+                paymentInfo += ` Envia ${data.transfer_amount_usd} USD através da UniFi.${data.aoa_per_usd ? ` Taxa usada: ${data.aoa_per_usd} AOA/USD.` : ""}`;
             }
             paymentInfo += " A subscrição só será activada depois da confirmação do recebimento.";
             showMessage(paymentInfo, "success");
