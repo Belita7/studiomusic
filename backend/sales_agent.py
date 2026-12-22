@@ -76,6 +76,8 @@ def init_sales_agent_schema(get_connection):
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        # AI-discovered opportunities may be approved before a public email is known.
+        connection.execute("ALTER TABLE sales_leads ALTER COLUMN email DROP NOT NULL")
         connection.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_leads_email_lower
             ON sales_leads (LOWER(email))
@@ -146,6 +148,10 @@ def init_sales_agent_schema(get_connection):
         connection.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_prospects_identity
             ON sales_prospects (LOWER(name), segment, LOWER(country))
+        """)
+        connection.execute("""
+            ALTER TABLE sales_prospects
+            ADD COLUMN IF NOT EXISTS lead_id BIGINT REFERENCES sales_leads(id) ON DELETE SET NULL
         """)
         connection.commit()
 
@@ -441,7 +447,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         with get_connection() as connection:
             rows = connection.execute("""
                 SELECT * FROM sales_leads
-                WHERE (?='' OR LOWER(name || ' ' || email || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
+                WHERE (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
                   AND (?='all' OR status=?)
                 ORDER BY created_at DESC LIMIT ?
             """, (q.strip(), q.strip(), status, status, limit)).fetchall()
@@ -941,7 +947,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             connection.commit()
         return {"success": True, "sources": len(unique_results), "found": len(items), "saved": len(saved),
                 "skipped_invalid": skipped_invalid, "skipped_unverified": skipped_unverified, "duplicates": duplicates,
-                "prospects": saved,
+                "prospects": saved, "ai_provider": ai_provider,
                 "message": "Os resultados são oportunidades para revisão; não são contactos autorizados para email."}
 
     @router.get("/prospecting")
@@ -964,12 +970,41 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             row = connection.execute("SELECT * FROM sales_prospects WHERE id=? FOR UPDATE", (prospect_id,)).fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail="Oportunidade não encontrada.")
+            lead_id = row["lead_id"]
+            if data.status == "approved" and not lead_id:
+                lead_segment = (
+                    "studio" if row["segment"] == "studio" else
+                    "agency" if row["segment"] == "agency" else
+                    "artist" if row["segment"] in ("artist_professional", "artist_amateur") else
+                    "business"
+                )
+                market = "angola" if (row["country"] or "").strip().lower() in ("angola", "ao") else "international"
+                notes = "Oportunidade aprovada pela prospecção IA. " + (row["summary"] or "")
+                if row["source_url"]:
+                    notes += " Fonte: " + row["source_url"]
+                lead = connection.execute("""
+                    INSERT INTO sales_leads
+                    (name,email,company,country,market,segment,source,website,notes,consent_status,status,created_at,updated_at)
+                    VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',?,?)
+                    RETURNING id
+                """, (
+                    row["name"], row["name"] if row["profile_type"] == "organization" else "",
+                    row["country"], market, lead_segment, "ai_prospecting",
+                    row["website"], notes[:3000], "unknown", now, now
+                )).fetchone()
+                lead_id = lead["id"]
+                connection.execute(
+                    "UPDATE sales_prospects SET lead_id=? WHERE id=?",
+                    (lead_id, prospect_id)
+                )
             connection.execute("UPDATE sales_prospects SET status=?,updated_at=? WHERE id=?",
                                (data.status, now, prospect_id))
-            connection.execute("INSERT INTO sales_agent_events (event_type,details) VALUES (?,?)",
-                               ("prospect_" + data.status, "Oportunidade revista: " + row["name"] + " (ID " + str(prospect_id) + ")"))
+            connection.execute("INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,?,?)",
+                               (lead_id, "prospect_" + data.status,
+                                "Oportunidade revista: " + row["name"] + " (ID " + str(prospect_id) + ")" +
+                                ("; contacto criado: " + str(lead_id) if data.status == "approved" and lead_id else "")))
             connection.commit()
-        return {"success": True, "prospect_id": prospect_id, "status": data.status}
+        return {"success": True, "prospect_id": prospect_id, "lead_id": lead_id, "status": data.status}
 
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):
