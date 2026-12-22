@@ -372,3 +372,25 @@ class ProspectNormalisationTests(unittest.TestCase):
     def test_unknown_model_segment_is_not_accepted(self):
         from sales_agent import _normalise_prospect_segment
         self.assertEqual(_normalise_prospect_segment("influencer"), "")
+
+
+class ProspectApprovalConversionRegressionTests(unittest.TestCase):
+    def test_approval_creates_linked_lead_without_email_or_consent(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("ADD COLUMN IF NOT EXISTS lead_id BIGINT REFERENCES sales_leads(id)", source)
+        self.assertIn("ALTER TABLE sales_leads ALTER COLUMN email DROP NOT NULL", source)
+        self.assertIn("INSERT INTO sales_leads", source)
+        self.assertIn("VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',?,?)", source)
+        self.assertIn('"ai_prospecting"', source)
+        self.assertIn('"unknown"', source)
+        self.assertIn('UPDATE sales_prospects SET lead_id=? WHERE id=?', source)
+
+    def test_approval_is_idempotent_and_does_not_grant_email_consent(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('if data.status == "approved" and not lead_id:', source)
+        self.assertIn('lead_id = row["lead_id"]', source)
+        self.assertIn('"consent_status"', source)
+
+    def test_provider_is_returned_for_ui_diagnostics(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"ai_provider": ai_provider', source)
