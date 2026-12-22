@@ -166,7 +166,9 @@ if (closeModal) {
 // CARREGAR DADOS E PLANOS
 // ============================================================
 async function initPage() {
-    await loadUsdAoaRate();
+    // A taxa cambial é apenas informativa: consultar em paralelo e
+    // nunca atrasar a apresentação dos planos se o serviço externo demorar.
+    loadUsdAoaRate().then(renderExchangeRateInfo);
     renderExchangeRateInfo();
 
     const token = getToken();
