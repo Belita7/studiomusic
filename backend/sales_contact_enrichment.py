@@ -96,6 +96,8 @@ def _clean_email(value):
         return ""
     local, domain = candidate.rsplit("@", 1)
     blocked_domains = {"example.com", "test.com", "meusite.com", "domain.com", "wixpress.com", "sentry.io", "localhost"}
+    if domain.endswith((".wixpress.com", ".sentry.io")):
+        return ""
     blocked_fragments = ("sentry", "wixpress", "wordpress", "example", "noreply", "no-reply", "donotreply", "webmaster")
     if domain in blocked_domains or any(part in local for part in blocked_fragments):
         return ""
