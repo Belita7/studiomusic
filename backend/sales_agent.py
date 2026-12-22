@@ -1229,6 +1229,57 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             connection.commit()
         return {"success": True, "prospect_id": prospect_id, "lead_id": lead_id, "status": data.status}
 
+    @router.delete("/prospecting/approved")
+    def delete_approved_prospects(admin=Depends(admin_user)):
+        """Remove approved AI prospects and CRM leads only when no compliance audit depends on them."""
+        deleted_prospects = deleted_contacts = skipped = 0
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT id, lead_id FROM sales_prospects
+                WHERE status='approved' ORDER BY id FOR UPDATE
+            """).fetchall()
+            for prospect in rows:
+                lead_id = prospect["lead_id"]
+                if lead_id:
+                    lead = connection.execute(
+                        "SELECT id,source FROM sales_leads WHERE id=? FOR UPDATE", (lead_id,)
+                    ).fetchone()
+                    if lead:
+                        if lead["source"] != "ai_prospecting":
+                            skipped += 1
+                            continue
+                        consent = connection.execute(
+                            "SELECT COUNT(*) AS total FROM sales_email_consents WHERE lead_id=?", (lead_id,)
+                        ).fetchone()
+                        deliveries = connection.execute(
+                            "SELECT COUNT(*) AS total FROM sales_campaign_deliveries WHERE lead_id=?", (lead_id,)
+                        ).fetchone()
+                        if int(consent["total"] or 0) or int(deliveries["total"] or 0):
+                            skipped += 1
+                            continue
+                        connection.execute("""
+                            DELETE FROM sales_agent_events
+                            WHERE lead_id=? AND event_type NOT LIKE '%consent%'
+                              AND event_type NOT LIKE 'email_%'
+                              AND event_type NOT LIKE 'delivery_%'
+                              AND event_type NOT LIKE 'campaign_send_%'
+                        """, (lead_id,))
+                        removed = connection.execute(
+                            "DELETE FROM sales_leads WHERE id=? AND source='ai_prospecting'", (lead_id,)
+                        )
+                        if not removed.rowcount:
+                            skipped += 1
+                            continue
+                        deleted_contacts += 1
+                removed_prospect = connection.execute(
+                    "DELETE FROM sales_prospects WHERE id=? AND status='approved'", (prospect["id"],)
+                )
+                deleted_prospects += max(0, removed_prospect.rowcount)
+            connection.commit()
+        return {"success": True, "deleted_prospects": deleted_prospects,
+                "deleted_contacts": deleted_contacts, "skipped": skipped,
+                "message": "Contactos com consentimento ou histórico de entregas foram preservados."}
+
     @router.get("/events")
     def list_events(limit: int = 100, admin=Depends(admin_user)):
         limit = max(1, min(limit, 300))
@@ -1241,5 +1292,20 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 ORDER BY e.created_at DESC LIMIT ?
             """, (limit,)).fetchall()
         return {"success": True, "events": [dict(row) for row in rows]}
+
+    @router.delete("/events")
+    def clear_events(admin=Depends(admin_user)):
+        # Remove operational feed entries; preserve consent, email and delivery audit.
+        with get_connection() as connection:
+            result = connection.execute("""
+                DELETE FROM sales_agent_events
+                WHERE event_type NOT LIKE '%consent%'
+                  AND event_type NOT LIKE 'email_%'
+                  AND event_type NOT LIKE 'delivery_%'
+                  AND event_type NOT LIKE 'campaign_send_%'
+            """)
+            deleted = result.rowcount
+            connection.commit()
+        return {"success": True, "deleted": deleted}
 
     return router
