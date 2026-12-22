@@ -472,59 +472,14 @@ app.mount("/avatars",
 # CORS — CONFIGURAÇÃO
 # ============================================================
 
-# Origens exactas autorizadas no ambiente actual.
-def _parse_cors_origins(value: str) -> list[str]:
-    return [
-        origin.strip().rstrip("/")
-        for origin in value.split(",")
-        if origin.strip()
-    ]
+# Política CORS centralizada e testável sem importar toda a aplicação.
+from cors_config import FRONTEND_ORIGIN, build_cors_allowed_origins
 
-
-CORS_ALLOWED_ORIGINS = _parse_cors_origins(
-    os.getenv("CORS_ALLOWED_ORIGINS", "")
+CORS_ALLOWED_ORIGINS = build_cors_allowed_origins(
+    app_env=APP_ENV,
+    allowed_origins=os.getenv("CORS_ALLOWED_ORIGINS", ""),
+    preview_origins=os.getenv("CORS_PREVIEW_ORIGINS", ""),
 )
-
-# Frontend oficial do StudioMusic.AI no Cloudflare Pages.
-FRONTEND_ORIGIN = "https://studiomusic-r63.pages.dev"
-if FRONTEND_ORIGIN not in CORS_ALLOWED_ORIGINS:
-    CORS_ALLOWED_ORIGINS.append(FRONTEND_ORIGIN)
-
-# Previews só são aceites por URLs exactos e fora de produção.
-# APP_ENV=production ignora deliberadamente CORS_PREVIEW_ORIGINS.
-if APP_ENV != "production":
-    CORS_ALLOWED_ORIGINS.extend(
-        _parse_cors_origins(os.getenv("CORS_PREVIEW_ORIGINS", ""))
-    )
-
-# Remove duplicados sem alterar a ordem.
-CORS_ALLOWED_ORIGINS = list(dict.fromkeys(CORS_ALLOWED_ORIGINS))
-
-if APP_ENV == "production":
-    preview_origins = [
-        origin for origin in CORS_ALLOWED_ORIGINS
-        if origin.endswith(".studiomusic-r63.pages.dev")
-        and origin != FRONTEND_ORIGIN
-    ]
-    if preview_origins:
-        raise RuntimeError(
-            "Remova origens de preview de CORS_ALLOWED_ORIGINS em produção."
-        )
-
-    if not CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "Configure CORS_ALLOWED_ORIGINS antes de iniciar em produção."
-        )
-
-    if "*" in CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "Não é permitido utilizar CORS '*'."
-        )
-
-    if "null" in CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "A origem null não é permitida em produção."
-        )
 
 app.add_middleware(
     CORSMiddleware,
