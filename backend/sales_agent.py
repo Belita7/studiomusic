@@ -1233,6 +1233,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         return {"success": True, "prospect_id": prospect_id, "lead_id": lead_id, "status": data.status}
 
     @router.delete("/prospecting/approved")
+    @router.post("/prospecting/approved")
     def delete_approved_prospects(data: ApprovedProspectDelete = None, admin=Depends(admin_user)):
         """Delete selected approved prospects; empty ids means all approved prospects."""
         deleted_prospects = deleted_contacts = skipped = 0
