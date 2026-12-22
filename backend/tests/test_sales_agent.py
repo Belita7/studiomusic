@@ -331,7 +331,6 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(len(connection.lead_insert_params), 1)
         sql, params = connection.lead_insert_params[0]
         self.assertIn("VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',?,?)", sql)
-        self.assertIsNone(params[0] if False else None)  # email is SQL NULL, not a bound parameter
         self.assertEqual(params[0], "Estúdio Exemplo")
         self.assertEqual(params[8], "unknown")
         self.assertEqual(params[3], "angola")
