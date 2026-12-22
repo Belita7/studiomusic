@@ -53,6 +53,51 @@ def _send_brevo_email(to_email, to_name, subject, body):
         raise RuntimeError('Brevo não devolveu um identificador de mensagem.')
     return str(message_id)
 
+def _sync_approved_prospects(connection):
+    """Backfill CRM contacts for previously approved AI prospects, safely and idempotently."""
+    rows = connection.execute("""
+        SELECT * FROM sales_prospects
+        WHERE status='approved' AND lead_id IS NULL
+        ORDER BY id
+        FOR UPDATE
+    """).fetchall()
+    synced = 0
+    for row in rows:
+        lead_segment = (
+            "studio" if row["segment"] == "studio" else
+            "agency" if row["segment"] == "agency" else
+            "artist" if row["segment"] in ("artist_professional", "artist_amateur") else
+            "business"
+        )
+        market = "angola" if (row["country"] or "").strip().lower() in ("angola", "ao") else "international"
+        notes = "Oportunidade aprovada pela prospecção IA. " + (row["summary"] or "")
+        if row["source_url"]:
+            notes += " Fonte: " + row["source_url"]
+        lead = connection.execute("""
+            INSERT INTO sales_leads
+            (name,email,company,country,market,segment,source,website,notes,consent_status,status,created_at,updated_at)
+            VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',NOW(),NOW())
+            RETURNING id
+        """, (
+            row["name"], row["name"] if row["profile_type"] == "organization" else "",
+            row["country"], market, lead_segment, "ai_prospecting",
+            row["website"], notes[:3000], "unknown"
+        )).fetchone()
+        lead_id = lead["id"]
+        connection.execute(
+            "UPDATE sales_prospects SET lead_id=?,updated_at=NOW() WHERE id=? AND lead_id IS NULL",
+            (lead_id, row["id"])
+        )
+        connection.execute(
+            "INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,?,?)",
+            (lead_id, "prospect_approved_recovered",
+             "Contacto CRM recuperado de oportunidade aprovada: " + row["name"] +
+             " (ID " + str(row["id"]) + ")")
+        )
+        synced += 1
+    return synced
+
+
 def init_sales_agent_schema(get_connection):
     with get_connection() as connection:
         connection.execute("""
@@ -153,6 +198,8 @@ def init_sales_agent_schema(get_connection):
             ALTER TABLE sales_prospects
             ADD COLUMN IF NOT EXISTS lead_id BIGINT REFERENCES sales_leads(id) ON DELETE SET NULL
         """)
+        # Repair approved prospects created before CRM linking was introduced.
+        _sync_approved_prospects(connection)
         connection.commit()
 
 
@@ -445,6 +492,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
     def list_leads(q: str = "", status: str = "all", limit: int = 200, admin=Depends(admin_user)):
         limit = max(1, min(limit, 500))
         with get_connection() as connection:
+            recovered = _sync_approved_prospects(connection)
+            if recovered:
+                connection.commit()
             rows = connection.execute("""
                 SELECT * FROM sales_leads
                 WHERE (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
