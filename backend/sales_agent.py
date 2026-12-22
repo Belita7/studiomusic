@@ -542,7 +542,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if recovered:
                 connection.commit()
             rows = connection.execute("""
-                SELECT * FROM sales_leads
+                SELECT l.*,
+                       EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed') AS consent_verified
+                FROM sales_leads l
                 WHERE (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
                   AND (?='all' OR status=?)
                 ORDER BY created_at DESC LIMIT ?
