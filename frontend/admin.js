@@ -372,6 +372,7 @@ async function loadMusicHubAnalytics() {
     const sourceTable = $("hubSourceTable");
     const topTable = $("hubTopTracks");
     const dailyTable = $("hubDailyTable");
+    const geographyTable = $("hubGeographyTable");
     try {
         const data = await request("/api/admin/music-hub/analytics");
         set("hubUniqueVisitors", Number(data.unique_visitors || 0).toLocaleString("pt-PT"));
@@ -379,6 +380,7 @@ async function loadMusicHubAnalytics() {
         set("hubPlays", Number(data.plays || 0).toLocaleString("pt-PT"));
         set("hubNewVisitors", Number(data.new_visitors || 0).toLocaleString("pt-PT"));
         set("hubReturningVisitors", Number(data.returning_visitors || 0).toLocaleString("pt-PT"));
+        set("hubRegisteredAccounts", Number(data.registered_accounts || 0).toLocaleString("pt-PT"));
         set("hubPublicTracks", Number(data.public_studiomusic_tracks || 0).toLocaleString("pt-PT"));
         if (sourceTable) sourceTable.innerHTML = (data.sources || []).map(item => (
             "<tr><td>" + esc(item.source === "hub" ? "Africa Music" : "StudioMusic.AI") +
@@ -386,6 +388,13 @@ async function loadMusicHubAnalytics() {
             "</td><td>" + Number(item.page_views || 0) +
             "</td><td>" + Number(item.plays || 0) + "</td></tr>"
         )).join("") || '<tr><td colspan="4">Ainda sem dados.</td></tr>';
+        if (geographyTable) geographyTable.innerHTML = (data.geography || []).map(item => (
+            "<tr><td>" + esc(item.country_code || "Desconhecido") +
+            "</td><td>" + esc(item.region_name || "—") +
+            "</td><td>" + esc(item.city_name || "—") +
+            "</td><td>" + Number(item.visitors || 0) +
+            "</td><td>" + Number(item.page_views || 0) + "</td></tr>"
+        )).join("") || '<tr><td colspan="5">Sem dados geográficos. Confirma se os headers de geolocalização estão activos no Cloudflare.</td></tr>';
         if (topTable) topTable.innerHTML = (data.top_tracks || []).map(item => (
             "<tr><td>" + esc(item.title || ("Música #" + item.song_id)) +
             "</td><td>" + Number(item.plays || 0) + "</td></tr>"
