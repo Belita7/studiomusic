@@ -181,7 +181,7 @@ class LeadCreate(BaseModel):
 
 
 class LeadUpdate(BaseModel):
-    email: Optional[str] = Field(default=None, min_length=5, max_length=254, pattern=r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+    email: Optional[str] = Field(default=None, min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     status: Optional[str] = Field(default=None, pattern="^(new|qualified|contacted|interested|customer|disqualified)$")
     consent_status: Optional[str] = Field(default=None, pattern="^(unknown|opted_in|opted_out)$")
     do_not_contact: Optional[bool] = None
