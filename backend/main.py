@@ -472,17 +472,30 @@ app.mount("/avatars",
 # CORS — CONFIGURAÇÃO
 # ============================================================
 
-# Lê as origens permitidas no Render/.env e normaliza os valores.
-CORS_ALLOWED_ORIGINS = [
-    origin.strip().rstrip("/")
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
+# Origens exactas autorizadas no ambiente actual.
+def _parse_cors_origins(value: str) -> list[str]:
+    return [
+        origin.strip().rstrip("/")
+        for origin in value.split(",")
+        if origin.strip()
+    ]
+
+
+CORS_ALLOWED_ORIGINS = _parse_cors_origins(
+    os.getenv("CORS_ALLOWED_ORIGINS", "")
+)
 
 # Frontend oficial do StudioMusic.AI no Cloudflare Pages.
 FRONTEND_ORIGIN = "https://studiomusic-r63.pages.dev"
 if FRONTEND_ORIGIN not in CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS.append(FRONTEND_ORIGIN)
+
+# Previews só são aceites por URLs exactos e fora de produção.
+# APP_ENV=production ignora deliberadamente CORS_PREVIEW_ORIGINS.
+if APP_ENV != "production":
+    CORS_ALLOWED_ORIGINS.extend(
+        _parse_cors_origins(os.getenv("CORS_PREVIEW_ORIGINS", ""))
+    )
 
 # Remove duplicados sem alterar a ordem.
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(CORS_ALLOWED_ORIGINS))
@@ -506,9 +519,6 @@ if APP_ENV == "production":
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOWED_ORIGINS,
-    # Permite previews do mesmo projecto Cloudflare Pages sem abrir CORS
-    # a domínios externos. Ex.: <branch>.studiomusic-r63.pages.dev
-    allow_origin_regex=r"^https://[a-z0-9-]+\.studiomusic-r63\.pages\.dev$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
