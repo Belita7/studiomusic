@@ -275,11 +275,6 @@ class EmailConsentConfirmation(BaseModel):
     consent_text: str = Field(min_length=30, max_length=1000)
 
 
-class EmailConsentConfirmation(BaseModel):
-    accepted: bool
-    consent_text: str = Field(min_length=30, max_length=1000)
-
-
 class DeliveryReview(BaseModel):
     outcome: str = Field(pattern="^(sent|failed)$")
     reason: str = Field(min_length=10, max_length=1000)
@@ -666,6 +661,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 raise HTTPException(status_code=400, detail="Este contacto ainda não tem email. Primeiro pede-lhe um endereço por um canal apropriado.")
             if lead["consent_status"] == "opted_out" or lead["do_not_contact"]:
                 raise HTTPException(status_code=409, detail="Este contacto está marcado para não contactar.")
+            if lead["consent_status"] == "opted_in":
+                raise HTTPException(status_code=409, detail="Este contacto já tem autorização registada.")
             connection.execute("UPDATE sales_email_consents SET status='expired' WHERE lead_id=? AND status='pending'", (lead_id,))
             connection.execute("INSERT INTO sales_email_consents (lead_id,token_hash,status,requested_by,expires_at) VALUES (?,?,'pending',?,NOW() + INTERVAL '30 days')", (lead_id, token_hash, admin.get("id")))
             connection.execute("INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,'email_consent_request_created','Link criado; ainda não enviado. Administrador: ' || ?)", (lead_id, str(admin.get("id", "admin"))))
@@ -682,6 +679,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raise HTTPException(status_code=404, detail="Link de autorização inválido.")
         if row["status"] != "pending":
             raise HTTPException(status_code=410, detail="Este pedido já foi utilizado ou expirou.")
+        if row["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=410, detail="Este link expirou. Solicita um novo formulário.")
         return {"success": True, "contact_name": row["name"], "company": row["company"], "expires_at": row["expires_at"]}
 
     @router.post("/consent/{token}")
