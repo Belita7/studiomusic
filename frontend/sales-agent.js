@@ -59,7 +59,7 @@ function renderProspects(items){
   const id=Number(button.dataset.deleteApproved);
   if(!confirm("Apagar este contacto aprovado? O contacto CRM associado também será removido se não tiver registos de consentimento ou entregas."))return;
   button.disabled=true;
-  try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE",body:JSON.stringify({ids:[id]})});selectedApprovedProspectIds.delete(String(id));toast("Apagados: "+r.deleted_prospects+"; preservados por auditoria: "+r.skipped+".");await load()}
+  try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"POST",body:JSON.stringify({ids:[id]})});selectedApprovedProspectIds.delete(String(id));toast("Apagados: "+r.deleted_prospects+"; preservados por auditoria: "+r.skipped+".");await load()}
   catch(e){toast(e.message);button.disabled=false}
  });
  host.querySelectorAll("[data-prospect-review]").forEach(b=>b.onclick=async()=>{
@@ -81,7 +81,7 @@ $("deleteSelectedApprovedProspects").onclick=async()=>{
  if(!ids.length)return;
  if(!confirm("Apagar "+ids.length+" contactos aprovados seleccionados? Os que tiverem registos de consentimento ou entregas serão preservados."))return;
  const button=$("deleteSelectedApprovedProspects");button.disabled=true;
- try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE",body:JSON.stringify({ids})});selectedApprovedProspectIds.clear();toast("Apagados: "+r.deleted_prospects+" oportunidades; "+r.deleted_contacts+" contactos CRM. Preservados por auditoria: "+r.skipped+".");await load()}
+ try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"POST",body:JSON.stringify({ids})});selectedApprovedProspectIds.clear();toast("Apagados: "+r.deleted_prospects+" oportunidades; "+r.deleted_contacts+" contactos CRM. Preservados por auditoria: "+r.skipped+".");await load()}
  catch(e){toast(e.message);button.disabled=false;updateApprovedSelection()}
 };
 $("prospectingForm").onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget;const data=Object.fromEntries(new FormData(form));data.segments=[...form.querySelectorAll('input[name="segments"]:checked')].map(x=>x.value);data.limit=Number(data.limit);if(!data.segments.length){toast("Selecciona pelo menos um segmento.");return}const b=$("prospectingBtn");b.disabled=true;b.textContent="A IA está a pesquisar...";try{const r=await api("/api/admin/sales-agent/prospecting/search",{method:"POST",body:JSON.stringify(data)});renderProspectingDiagnostics(r);renderProspects(r.prospects||[]);toast("Fontes: "+(r.sources||0)+"; candidatos IA: "+(r.found||0)+"; guardados: "+(r.saved||0)+".")}catch(e){$("prospectingDiagnostics").innerHTML="<p class=\"muted\">A pesquisa falhou: "+esc(e.message)+"</p>";toast(e.message)}finally{b.disabled=false;b.textContent="Pesquisar potenciais clientes com IA"}};
@@ -107,7 +107,7 @@ $("campaignForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.from
 $("deleteApprovedProspectsBtn").onclick=async()=>{
  if(!confirm("Apagar TODAS as oportunidades aprovadas e os contactos criados pela IA? Contactos com consentimento registado ou histórico de entregas serão preservados. Esta operação não pode ser anulada."))return;
  const button=$("deleteApprovedProspectsBtn");button.disabled=true;
- try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE"});toast("Oportunidades removidas: "+Number(r.deleted_prospects||0)+"; contactos CRM apagados: "+Number(r.deleted_contacts||0)+"; preservados por auditoria: "+Number(r.skipped||0)+".");await load();}
+ try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"POST"});toast("Oportunidades removidas: "+Number(r.deleted_prospects||0)+"; contactos CRM apagados: "+Number(r.deleted_contacts||0)+"; preservados por auditoria: "+Number(r.skipped||0)+".");await load();}
  catch(e){toast(e.message)}finally{button.disabled=false}
 };
 $("clearEventsBtn").onclick=async()=>{
