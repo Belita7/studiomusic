@@ -462,6 +462,23 @@ class ProspectNormalisationTests(unittest.TestCase):
 
 
 class ProspectApprovalConversionRegressionTests(unittest.TestCase):
+    def test_startup_backfills_previously_approved_prospects_without_duplicate_email_or_consent(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("def _sync_approved_prospects(connection):", source)
+        self.assertIn("WHERE status='approved' AND lead_id IS NULL", source)
+        self.assertIn("FOR UPDATE", source)
+        self.assertIn("VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',NOW(),NOW())", source)
+        self.assertIn('"ai_prospecting"', source)
+        self.assertIn('"unknown"', source)
+        self.assertIn("_sync_approved_prospects(connection)", source)
+
+    def test_lead_list_repairs_approved_prospects_before_selecting_contacts(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        lead_list = source.split('    @router.get("/leads")', 1)[1].split('    @router.post("/leads")', 1)[0]
+        self.assertIn("_sync_approved_prospects(connection)", lead_list)
+        self.assertIn("if recovered:", lead_list)
+        self.assertIn("connection.commit()", lead_list)
+
     def test_approval_creates_linked_lead_without_email_or_consent(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn("ADD COLUMN IF NOT EXISTS lead_id BIGINT REFERENCES sales_leads(id)", source)
