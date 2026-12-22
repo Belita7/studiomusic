@@ -1272,10 +1272,10 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                             continue
                         connection.execute("""
                             DELETE FROM sales_agent_events
-                            WHERE lead_id=? AND event_type NOT LIKE '%consent%'
-                              AND event_type NOT LIKE 'email_%'
-                              AND event_type NOT LIKE 'delivery_%'
-                              AND event_type NOT LIKE 'campaign_send_%'
+                            WHERE lead_id=? AND event_type NOT LIKE '%%consent%%'
+                              AND event_type NOT LIKE 'email_%%'
+                              AND event_type NOT LIKE 'delivery_%%'
+                              AND event_type NOT LIKE 'campaign_send_%%'
                         """, (lead_id,))
                         removed = connection.execute(
                             "DELETE FROM sales_leads WHERE id=? AND source='ai_prospecting'", (lead_id,)
