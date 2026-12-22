@@ -1,0 +1,28 @@
+name: Site analytics checks
+
+on:
+  pull_request:
+    paths:
+      - "backend/main.py"
+      - "frontend/admin.js"
+      - "frontend/site-analytics.js"
+      - "frontend/admin.html"
+      - ".github/workflows/site-analytics-checks.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check backend Python syntax
+        run: python -m py_compile backend/main.py
+      - name: Check admin JavaScript syntax
+        run: node --check frontend/admin.js
+      - name: Check analytics JavaScript syntax
+        run: node --check frontend/site-analytics.js

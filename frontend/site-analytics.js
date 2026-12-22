@@ -18,9 +18,12 @@
             page: page || location.pathname,
             song_id: songId || null
         };
+        const headers = {"Content-Type":"application/json"};
+        const accessToken = localStorage.getItem("access_token");
+        if (accessToken) headers.Authorization = "Bearer " + accessToken;
         return fetch(API + "/api/analytics/event", {
             method: "POST",
-            headers: {"Content-Type":"application/json"},
+            headers,
             body: JSON.stringify(payload),
             keepalive: true
         }).catch(() => {});
