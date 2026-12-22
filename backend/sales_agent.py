@@ -1024,7 +1024,16 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         # This endpoint removes activity-feed rows only. CRM, prospects, campaigns,
         # delivery attempts and their audit data remain untouched.
         with get_connection() as connection:
-            result = connection.execute("DELETE FROM sales_agent_events")
+            result = connection.execute("""
+                DELETE FROM sales_agent_events
+                WHERE event_type NOT IN (
+                    'email_sent',
+                    'email_delivery_uncertain',
+                    'delivery_manually_reviewed',
+                    'campaign_send_interrupted',
+                    'campaign_send_finished'
+                )
+            """)
             deleted = result.rowcount
             connection.commit()
         return {"success": True, "deleted": deleted}
