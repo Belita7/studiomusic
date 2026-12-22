@@ -5,6 +5,7 @@ on:
     paths:
       - "backend/main.py"
       - "backend/sales_agent.py"
+      - "backend/sales_contact_enrichment.py"
       - "frontend/sales-agent.js"
       - "backend/tests/test_sales_agent.py"
       - ".github/workflows/sales-agent-checks.yml"
@@ -31,7 +32,7 @@ jobs:
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile backend/main.py backend/sales_agent.py
+        run: python -m py_compile backend/main.py backend/sales_agent.py backend/sales_contact_enrichment.py
       - name: Install test dependencies
         run: pip install fastapi==0.141.1 pydantic==2.13.5
       - name: Run Sales Agent regression tests
