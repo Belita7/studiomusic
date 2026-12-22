@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Optional, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,12 @@ class LeadCreate(BaseModel):
 
 class LeadUpdate(BaseModel):
     email: Optional[str] = Field(default=None, min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def strip_email_whitespace(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     status: Optional[str] = Field(default=None, pattern="^(new|qualified|contacted|interested|customer|disqualified)$")
     consent_status: Optional[str] = Field(default=None, pattern="^(unknown|opted_in|opted_out)$")
     do_not_contact: Optional[bool] = None
