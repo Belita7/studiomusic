@@ -553,3 +553,59 @@ class SalesContactEnrichmentTests(unittest.TestCase):
     def test_contact_page_must_not_be_a_static_asset(self):
         self.assertFalse(_valid_contact_page("https://example.ao/wp-content/styles.css?ver=1"))
         self.assertTrue(_valid_contact_page("https://example.ao/contactos/"))
+
+
+class SalesAgentCleanupFeatureTests(unittest.TestCase):
+    def test_approved_contact_cleanup_is_admin_only_and_preserves_audit_dependencies(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        route = source.split('    @router.delete("/prospecting/approved")', 1)[1].split('    @router.get("/events")', 1)[0]
+        self.assertIn("Depends(admin_user)", route)
+        self.assertIn("WHERE status='approved'", route)
+        self.assertIn('lead["source"] != "ai_prospecting"', route)
+        self.assertIn("sales_email_consents", route)
+        self.assertIn("sales_campaign_deliveries", route)
+        self.assertIn("DELETE FROM sales_leads", route)
+        self.assertIn("DELETE FROM sales_prospects", route)
+        self.assertIn('"skipped": skipped', route)
+
+    def test_recent_history_cleanup_preserves_consent_email_and_delivery_audit(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        route = source.split('    @router.delete("/events")', 1)[1].split("    return router", 1)[0]
+        self.assertIn("Depends(admin_user)", route)
+        self.assertIn("DELETE FROM sales_agent_events", route)
+        self.assertIn("event_type NOT LIKE '%consent%'", route)
+        self.assertIn("event_type NOT LIKE 'email_%'", route)
+        self.assertIn("event_type NOT LIKE 'delivery_%'", route)
+        self.assertIn("event_type NOT LIKE 'campaign_send_%'", route)
+
+    def test_cleanup_actions_are_visible_and_require_confirmation(self):
+        html = (BACKEND.parent / "frontend" / "sales-agent.html").read_text(encoding="utf-8")
+        js = (BACKEND.parent / "frontend" / "sales-agent.js").read_text(encoding="utf-8")
+        self.assertIn('id="deleteApprovedProspectsBtn"', html)
+        self.assertIn('id="clearEventsBtn"', html)
+        self.assertIn('if(!confirm("Apagar TODAS as oportunidades aprovadas', js)
+        self.assertIn('if(!confirm("Limpar o histórico operacional recente?', js)
+
+
+class ApprovedProspectSelectionTests(unittest.TestCase):
+    def test_delete_request_accepts_selected_ids_and_empty_means_all(self):
+        from sales_agent import ApprovedProspectDelete
+        self.assertEqual(ApprovedProspectDelete(ids=[2, 4]).ids, [2, 4])
+        self.assertEqual(ApprovedProspectDelete().ids, [])
+
+    def test_cleanup_route_filters_selected_ids_and_rechecks_approved_status(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        route = source.split('    @router.delete("/prospecting/approved")', 1)[1].split('    @router.get("/events")', 1)[0]
+        self.assertIn("data: ApprovedProspectDelete = None", route)
+        self.assertIn("id IN ({placeholders})", route)
+        self.assertIn("status='approved' AND id IN", route)
+        self.assertIn("DELETE FROM sales_prospects WHERE id=? AND status='approved'", route)
+
+    def test_approved_prospects_ui_has_individual_and_select_all_actions(self):
+        html = (BACKEND.parent / "frontend" / "sales-agent.html").read_text(encoding="utf-8")
+        js = (BACKEND.parent / "frontend" / "sales-agent.js").read_text(encoding="utf-8")
+        self.assertIn('id="selectAllApprovedProspects"', html)
+        self.assertIn('id="deleteSelectedApprovedProspects"', html)
+        self.assertIn('data-delete-approved=', js)
+        self.assertIn('data-approved-select=', js)
+        self.assertIn('data-approved-select', js)

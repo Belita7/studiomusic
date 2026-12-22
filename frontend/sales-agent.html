@@ -38,7 +38,9 @@
       <div class="wide"><button id="prospectingBtn" type="submit">Pesquisar potenciais clientes com IA</button></div>
     </form>
     <p class="muted">A pesquisa consulta fontes públicas e usa o fornecedor de IA configurado no servidor (OpenRouter, com Gemini como alternativa quando disponível). Os resultados precisam de revisão humana. Um email público não equivale a consentimento para campanhas.</p>
+    <div class="bulk-actions"><button id="deleteApprovedProspectsBtn" class="secondary" type="button">Apagar contactos aprovados</button><span class="muted">Remove contactos criados pela IA sem consentimento ou histórico de entregas. Registos com auditoria são preservados.</span></div>
     <div id="prospectingDiagnostics" aria-live="polite"><p class="muted">O diagnóstico detalhado aparecerá aqui após cada pesquisa.</p></div>
+    <div class="bulk-actions"><button id="selectAllApprovedProspects" class="secondary" type="button">Seleccionar todos os aprovados</button><button id="deleteSelectedApprovedProspects" class="secondary" type="button" disabled>Apagar seleccionados (0)</button><span class="muted">Também podes apagar cada contacto aprovado individualmente.</span></div>
     <div id="prospectingResults" aria-live="polite"><p class="muted">Ainda não existem oportunidades pesquisadas.</p></div>
   </section>
   <section class="panel">
@@ -91,7 +93,7 @@
     <p class="muted">Não há reenvio automático. Uma entrega “incerta” pode já ter sido aceite pelo servidor de email.</p>
   </section>
   <section class="panel">
-    <div class="panel-head"><div><h2>Actividade recente</h2></div></div>
+    <div class="panel-head"><div><h2>Actividade recente</h2><p>Limpa eventos operacionais; auditoria de consentimentos e entregas fica preservada.</p></div><button id="clearEventsBtn" class="secondary" type="button">Limpar histórico recente</button></div>
     <div id="events" class="events">A carregar...</div>
   </section>
 </main>

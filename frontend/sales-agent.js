@@ -43,20 +43,47 @@ function renderProspectingDiagnostics(r){
  else explanation="A pesquisa encontrou e guardou oportunidades. Revê cada perfil antes de qualquer contacto.";
  host.innerHTML='<div class="event"><strong>Diagnóstico da última pesquisa</strong><div class="stats"><article><span>Fontes consultadas</span><strong>'+sources+'</strong></article><article><span>Candidatos IA</span><strong>'+found+'</strong></article><article><span>Guardados</span><strong>'+saved+'</strong></article><article><span>Segmento inválido</span><strong>'+invalid+'</strong></article><article><span>Fonte não verificada</span><strong>'+unverified+'</strong></article><article><span>Duplicados</span><strong>'+duplicates+'</strong></article></div><p>'+esc(explanation)+'</p><p class="muted">Fornecedor de análise: '+esc(r.ai_provider||"não indicado")+'</p></div>';
 }
+const selectedApprovedProspectIds=new Set();
+function updateApprovedSelection(){
+ const count=selectedApprovedProspectIds.size;
+ const button=$("deleteSelectedApprovedProspects");
+ button.disabled=count===0;
+ button.textContent="Apagar seleccionados ("+count+")";
+}
 function renderProspects(items){
  const host=$("prospectingResults");
- host.innerHTML=items.length?items.map(x=>'<article class="event"><strong>'+esc(x.name)+'</strong> · '+esc(x.segment.replaceAll("_"," "))+' · '+esc(x.country)+'<br><span class="muted">Adequação: '+Number(x.fit_score||0)+'/100 · Perfil: '+esc(x.profile_type)+'</span><p>'+esc(x.summary)+'</p><p>'+(x.website?'<a href="'+esc(x.website)+'" target="_blank" rel="noopener">Website / perfil</a> · ':"")+'<a href="'+esc(x.source_url)+'" target="_blank" rel="noopener">Fonte pública</a></p><div>'+(x.status==="new"?'<button class="secondary" data-prospect-review="'+x.id+'" data-status="approved">Aprovar oportunidade</button> <button class="secondary" data-prospect-review="'+x.id+'" data-status="rejected">Rejeitar</button>':('<span class="pill">'+esc(x.status==="approved"?"Aprovada":"Rejeitada")+'</span>'))+'</div></article>').join(""):"<p class='muted'>Ainda não existem oportunidades. Executa uma pesquisa para começar.</p>";
+ const approved=items.filter(x=>x.status==="approved");
+ host.innerHTML=items.length?items.map(x=>'<article class="event"><div>'+(x.status==="approved"?'<label><input type="checkbox" data-approved-select="'+x.id+'" '+(selectedApprovedProspectIds.has(String(x.id))?'checked':"")+'> Seleccionar</label> ':"")+'<strong>'+esc(x.name)+'</strong> · '+esc(x.segment.replaceAll("_"," "))+' · '+esc(x.country)+'</div><br><span class="muted">Adequação: '+Number(x.fit_score||0)+'/100 · Perfil: '+esc(x.profile_type)+'</span><p>'+esc(x.summary)+'</p><p>'+(x.website?'<a href="'+esc(x.website)+'" target="_blank" rel="noopener">Website / perfil</a> · ':"")+'<a href="'+esc(x.source_url)+'" target="_blank" rel="noopener">Fonte pública</a></p><div>'+(x.status==="new"?'<button class="secondary" data-prospect-review="'+x.id+'" data-status="approved">Aprovar oportunidade</button> <button class="secondary" data-prospect-review="'+x.id+'" data-status="rejected">Rejeitar</button>':('<span class="pill">'+esc(x.status==="approved"?"Aprovada":"Rejeitada")+'</span>'))+(x.status==="approved"?' <button class="secondary" data-delete-approved="'+x.id+'">Apagar</button>':"")+'</div></article>').join(""):"<p class='muted'>Ainda não existem oportunidades. Executa uma pesquisa para começar.</p>";
+ host.querySelectorAll("[data-approved-select]").forEach(box=>box.onchange=()=>{const id=String(box.dataset.approvedSelect);if(box.checked)selectedApprovedProspectIds.add(id);else selectedApprovedProspectIds.delete(id);updateApprovedSelection()});
+ host.querySelectorAll("[data-delete-approved]").forEach(button=>button.onclick=async()=>{
+  const id=Number(button.dataset.deleteApproved);
+  if(!confirm("Apagar este contacto aprovado? O contacto CRM associado também será removido se não tiver registos de consentimento ou entregas."))return;
+  button.disabled=true;
+  try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE",body:JSON.stringify({ids:[id]})});selectedApprovedProspectIds.delete(String(id));toast("Apagados: "+r.deleted_prospects+"; preservados por auditoria: "+r.skipped+".");await load()}
+  catch(e){toast(e.message);button.disabled=false}
+ });
  host.querySelectorAll("[data-prospect-review]").forEach(b=>b.onclick=async()=>{
   const status=b.dataset.status;
   if(!confirm("Confirmas esta decisão? A aprovação não autoriza o envio de emails."))return;
   b.disabled=true;
-  try{
-   await api("/api/admin/sales-agent/prospecting/"+b.dataset.prospectReview,{method:"PATCH",body:JSON.stringify({status})});
-   toast(status==="approved"?"Oportunidade aprovada e adicionada aos contactos.":"Oportunidade rejeitada.");
-   try{await load()}catch(refreshError){toast("A decisão foi guardada, mas a lista não actualizou. Actualiza a página.")}
-  }catch(e){toast(e.message);b.disabled=false}
+  try{await api("/api/admin/sales-agent/prospecting/"+b.dataset.prospectReview,{method:"PATCH",body:JSON.stringify({status})});toast(status==="approved"?"Oportunidade aprovada e adicionada aos contactos.":"Oportunidade rejeitada.");try{await load()}catch(refreshError){toast("A decisão foi guardada, mas a lista não actualizou. Actualiza a página.")}}
+  catch(e){toast(e.message);b.disabled=false}
  });
+ updateApprovedSelection();
+ $("selectAllApprovedProspects").disabled=approved.length===0;
 }
+$("selectAllApprovedProspects").onclick=()=>{
+ document.querySelectorAll("[data-approved-select]").forEach(box=>{box.checked=true;selectedApprovedProspectIds.add(String(box.dataset.approvedSelect))});
+ updateApprovedSelection();
+};
+$("deleteSelectedApprovedProspects").onclick=async()=>{
+ const ids=[...selectedApprovedProspectIds].map(Number).filter(Number.isInteger);
+ if(!ids.length)return;
+ if(!confirm("Apagar "+ids.length+" contactos aprovados seleccionados? Os que tiverem registos de consentimento ou entregas serão preservados."))return;
+ const button=$("deleteSelectedApprovedProspects");button.disabled=true;
+ try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE",body:JSON.stringify({ids})});selectedApprovedProspectIds.clear();toast("Apagados: "+r.deleted_prospects+" oportunidades; "+r.deleted_contacts+" contactos CRM. Preservados por auditoria: "+r.skipped+".");await load()}
+ catch(e){toast(e.message);button.disabled=false;updateApprovedSelection()}
+};
 $("prospectingForm").onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget;const data=Object.fromEntries(new FormData(form));data.segments=[...form.querySelectorAll('input[name="segments"]:checked')].map(x=>x.value);data.limit=Number(data.limit);if(!data.segments.length){toast("Selecciona pelo menos um segmento.");return}const b=$("prospectingBtn");b.disabled=true;b.textContent="A IA está a pesquisar...";try{const r=await api("/api/admin/sales-agent/prospecting/search",{method:"POST",body:JSON.stringify(data)});renderProspectingDiagnostics(r);renderProspects(r.prospects||[]);toast("Fontes: "+(r.sources||0)+"; candidatos IA: "+(r.found||0)+"; guardados: "+(r.saved||0)+".")}catch(e){$("prospectingDiagnostics").innerHTML="<p class=\"muted\">A pesquisa falhou: "+esc(e.message)+"</p>";toast(e.message)}finally{b.disabled=false;b.textContent="Pesquisar potenciais clientes com IA"}};
 const selectedFirstEmailIds=new Set();
 function renderLeads(items){const q=($("leadSearch").value||"").toLowerCase();const seenIdentity=new Map();const duplicateOf=new Map();items.forEach(row=>{let identity="";try{if(row.website){const host=new URL(row.website).hostname.toLowerCase().replace(/^www\\./,"");if(host)identity="domain:"+host}}catch{}if(!identity){const norm=v=>String(v||"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");identity="name:"+norm(row.company||row.name)}if(identity.length>5){if(seenIdentity.has(identity))duplicateOf.set(String(row.id),seenIdentity.get(identity));else seenIdentity.set(identity,row.id)}});const filtered=items.filter(x=>(x.name+" "+(x.email||"")+" "+x.company+" "+(x.phone||"")).toLowerCase().includes(q));$("leadsTable").innerHTML=filtered.length?filtered.map(x=>{const links=[x.phone?'<a href="tel:'+esc(x.phone)+'">Telefone: '+esc(x.phone)+'</a>':"",x.whatsapp?'<a href="'+esc(x.whatsapp)+'" target="_blank" rel="noopener">WhatsApp</a>':"",x.instagram_url?'<a href="'+esc(x.instagram_url)+'" target="_blank" rel="noopener">Instagram</a>':"",x.facebook_url?'<a href="'+esc(x.facebook_url)+'" target="_blank" rel="noopener">Facebook</a>':"",x.linkedin_url?'<a href="'+esc(x.linkedin_url)+'" target="_blank" rel="noopener">LinkedIn</a>':"",x.contact_page_url?'<a href="'+esc(x.contact_page_url)+'" target="_blank" rel="noopener">Página de contacto</a>':""].filter(Boolean).join(" · ");return '<tr><td>'+(x.email&&x.consent_status!=="opted_out"&&!x.do_not_contact?'<input type="checkbox" aria-label="Seleccionar '+esc(x.name)+'" data-select-first-email="'+x.id+'" '+(selectedFirstEmailIds.has(String(x.id))?'checked':"")+'>':"")+'</td><td><strong>'+esc(x.name)+'</strong>'+(duplicateOf.has(String(x.id))?'<br><span class="muted">Possível duplicado do contacto #'+duplicateOf.get(String(x.id))+'</span>':"")+'<br><span class="muted">'+(x.email?'<a href="mailto:'+esc(x.email)+'">'+esc(x.email)+'</a>':"Email ainda não disponível")+'</span><br><span class="muted">'+(links||"Outros contactos ainda não encontrados")+'</span>'+(x.contact_checked_at?'<br><small class="muted">Verificado: '+esc(date(x.contact_checked_at))+'</small>':"")+'</td><td>'+esc(x.company)+'</td><td>'+esc(x.market)+'</td><td>'+esc(x.segment)+'</td><td><span class="pill '+(x.consent_verified&&x.consent_status==="opted_in"?"opted_in":"unknown")+'">'+(x.consent_verified&&x.consent_status==="opted_in"?"Autorização comprovada":x.consent_status==="opted_out"?"Não autorizado":"Sem prova de autorização")+'</span>'+(x.consent_verified&&x.consent_confirmed_at?'<br><small class="muted">Confirmada em '+esc(date(x.consent_confirmed_at))+' · '+esc(x.consent_confirmation_source||"formulário")+'</small>':"")+'</td><td><select data-status="'+x.id+'">'+["new","qualified","contacted","interested","customer","disqualified"].map(s=>'<option '+(x.status===s?"selected":"")+'>'+s+'</option>').join("")+'</select></td><td>'+(x.website?'<button class="secondary" data-enrich="'+x.id+'">Pesquisar contactos</button><br>':"")+(x.email&&x.consent_status!=="opted_out"&&!x.do_not_contact?'<button class="secondary" data-first-email="'+x.id+'">Escrever 1.º email</button><br>':"")+(x.email&&!x.consent_verified&&x.consent_status!=="opted_out"&&!x.do_not_contact?'<button class="secondary" data-consent-request="'+x.id+'">Preparar formulário</button><br>':"")+(x.consent_status==="opted_in"&&x.consent_verified?'<button class="secondary" data-consent="'+x.id+'">Retirar consentimento</button>':"")+( !x.email&&(x.phone||x.whatsapp||x.instagram_url||x.facebook_url||x.linkedin_url)?'<button class="secondary" data-first-contact="'+x.id+'">Preparar primeira abordagem</button>':"")+'</td></tr>'}).join(""):"<tr><td colspan='8'>Nenhum contacto encontrado.</td></tr>";
@@ -77,6 +104,18 @@ function renderCampaigns(items){$("campaignsTable").innerHTML=items.length?items
 }
 $("leadForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/leads",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Contacto guardado.");load()}catch(e){toast(e.message)}};
 $("campaignForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/campaigns",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Campanha guardada como rascunho.");load()}catch(e){toast(e.message)}};
+$("deleteApprovedProspectsBtn").onclick=async()=>{
+ if(!confirm("Apagar TODAS as oportunidades aprovadas e os contactos criados pela IA? Contactos com consentimento registado ou histórico de entregas serão preservados. Esta operação não pode ser anulada."))return;
+ const button=$("deleteApprovedProspectsBtn");button.disabled=true;
+ try{const r=await api("/api/admin/sales-agent/prospecting/approved",{method:"DELETE"});toast("Oportunidades removidas: "+Number(r.deleted_prospects||0)+"; contactos CRM apagados: "+Number(r.deleted_contacts||0)+"; preservados por auditoria: "+Number(r.skipped||0)+".");await load();}
+ catch(e){toast(e.message)}finally{button.disabled=false}
+};
+$("clearEventsBtn").onclick=async()=>{
+ if(!confirm("Limpar o histórico operacional recente? Serão preservados os registos de consentimento, emails, entregas e auditoria de campanhas."))return;
+ const button=$("clearEventsBtn");button.disabled=true;
+ try{const r=await api("/api/admin/sales-agent/events",{method:"DELETE"});const feed=await api("/api/admin/sales-agent/events");$("events").innerHTML=feed.events.length?feed.events.map(x=>'<div class="event"><strong>'+esc(x.event_type)+'</strong> · '+esc(x.lead_name||x.campaign_name||"Sistema")+' · '+esc(x.details)+' <span class="muted">'+esc(date(x.created_at))+'</span></div>').join(""):"<p class='muted'>Ainda não existem actividades.</p>";toast("Histórico limpo: "+Number(r.deleted||0)+" eventos removidos. Auditoria preservada.");}
+ catch(e){toast(e.message)}finally{button.disabled=false}
+};
 $("deliveryFilter").onchange=()=>loadDeliveries().catch(e=>toast(e.message));
 $("refreshBtn").onclick=()=>load().catch(e=>toast(e.message));$("leadSearch").oninput=()=>load().catch(e=>toast(e.message));
 load().catch(e=>{toast(e.message);if(/autenticação|token|credenciais/i.test(e.message))location.replace("admin.html")});
