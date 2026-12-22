@@ -538,8 +538,17 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 connection.commit()
             rows = connection.execute("""
                 SELECT l.*,
-                       EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed') AS consent_verified
+                       evidence.confirmed_at AS consent_confirmed_at,
+                       evidence.confirmation_source AS consent_confirmation_source,
+                       evidence.consent_text AS consent_evidence_text,
+                       (evidence.id IS NOT NULL) AS consent_verified
                 FROM sales_leads l
+                LEFT JOIN LATERAL (
+                    SELECT id,confirmed_at,confirmation_source,consent_text
+                    FROM sales_email_consents c
+                    WHERE c.lead_id=l.id AND c.status='confirmed'
+                    ORDER BY confirmed_at DESC LIMIT 1
+                ) evidence ON TRUE
                 WHERE (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
                   AND (?='all' OR status=?)
                 ORDER BY created_at DESC LIMIT ?
