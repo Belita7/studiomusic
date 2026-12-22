@@ -11,6 +11,8 @@ import urllib.error
 import logging
 import time
 import unicodedata
+import secrets
+import hashlib
 from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
@@ -140,6 +142,28 @@ def init_sales_agent_schema(get_connection):
             ON sales_leads (LOWER(email))
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_email_consents (
+                id BIGSERIAL PRIMARY KEY,
+                lead_id BIGINT NOT NULL REFERENCES sales_leads(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','declined','revoked','expired')),
+                requested_by BIGINT,
+                request_created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                expires_at TIMESTAMPTZ NOT NULL,
+                confirmed_at TIMESTAMPTZ,
+                consent_text TEXT NOT NULL DEFAULT '',
+                confirmation_source TEXT NOT NULL DEFAULT 'public_form'
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_email_consents_lead ON sales_email_consents(lead_id,status)")
+        # Legacy flags without proof are not valid consent.
+        connection.execute("""
+            UPDATE sales_leads l SET consent_status='unknown',do_not_contact=TRUE,updated_at=NOW()
+            WHERE l.consent_status='opted_in' AND NOT EXISTS (
+                SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed'
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS sales_campaigns (
                 id BIGSERIAL PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -244,6 +268,16 @@ class LeadUpdate(BaseModel):
     consent_status: Optional[str] = Field(default=None, pattern="^(unknown|opted_in|opted_out)$")
     do_not_contact: Optional[bool] = None
     notes: Optional[str] = Field(default=None, max_length=3000)
+
+
+class EmailConsentConfirmation(BaseModel):
+    accepted: bool
+    consent_text: str = Field(min_length=30, max_length=1000)
+
+
+class EmailConsentConfirmation(BaseModel):
+    accepted: bool
+    consent_text: str = Field(min_length=30, max_length=1000)
 
 
 class DeliveryReview(BaseModel):
@@ -547,6 +581,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         changes = data.model_dump(exclude_unset=True)
         if not changes:
             raise HTTPException(status_code=400, detail="Nenhuma alteração indicada.")
+        if changes.get("consent_status") == "opted_in":
+            raise HTTPException(status_code=403, detail="A autorização tem de ser confirmada pelo próprio contacto através do formulário. O administrador não pode marcar consentimento manualmente.")
         fields = []
         values = []
         for key, value in changes.items():
@@ -614,6 +650,61 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         return {"success": True, "found": len(contacts), "contacts": contacts,
                 "message": "Dados públicos guardados. Isto não altera o consentimento nem envia mensagens."}
 
+    @router.post("/leads/{lead_id}/consent-request")
+    def create_consent_request(lead_id: int, admin=Depends(admin_user)):
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        with get_connection() as connection:
+            lead = connection.execute("SELECT id,email,consent_status,do_not_contact FROM sales_leads WHERE id=?", (lead_id,)).fetchone()
+            if not lead:
+                raise HTTPException(status_code=404, detail="Contacto não encontrado.")
+            if not lead["email"] or not str(lead["email"]).strip():
+                raise HTTPException(status_code=400, detail="Este contacto ainda não tem email. Primeiro pede-lhe um endereço por um canal apropriado.")
+            if lead["consent_status"] == "opted_out" or lead["do_not_contact"]:
+                raise HTTPException(status_code=409, detail="Este contacto está marcado para não contactar.")
+            connection.execute("UPDATE sales_email_consents SET status='expired' WHERE lead_id=? AND status='pending'", (lead_id,))
+            connection.execute("INSERT INTO sales_email_consents (lead_id,token_hash,status,requested_by,expires_at) VALUES (?,?,'pending',?,NOW() + INTERVAL '30 days')", (lead_id, token_hash, admin.get("id")))
+            connection.execute("INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,'email_consent_request_created','Link criado; ainda não enviado. Administrador: ' || ?)", (lead_id, str(admin.get("id", "admin"))))
+            connection.commit()
+        return {"success": True, "consent_url": "https://studiomusic-r63.pages.dev/sales-consent.html?token=" + raw_token,
+                "message": "Formulário criado. Envia manualmente o link por um canal apropriado."}
+
+    @router.get("/consent/{token}")
+    def get_public_consent_form(token: str):
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with get_connection() as connection:
+            row = connection.execute("SELECT c.status,c.expires_at,l.name,l.company FROM sales_email_consents c JOIN sales_leads l ON l.id=c.lead_id WHERE c.token_hash=?", (token_hash,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Link de autorização inválido.")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=410, detail="Este pedido já foi utilizado ou expirou.")
+        return {"success": True, "contact_name": row["name"], "company": row["company"], "expires_at": row["expires_at"]}
+
+    @router.post("/consent/{token}")
+    def confirm_public_email_consent(token: str, data: EmailConsentConfirmation):
+        if not data.accepted:
+            raise HTTPException(status_code=400, detail="É necessário aceitar expressamente para continuar.")
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            consent = connection.execute("SELECT id,lead_id,status,expires_at FROM sales_email_consents WHERE token_hash=? FOR UPDATE", (token_hash,)).fetchone()
+            if not consent:
+                raise HTTPException(status_code=404, detail="Link de autorização inválido.")
+            if consent["status"] != "pending":
+                raise HTTPException(status_code=410, detail="Este pedido já foi utilizado ou expirou.")
+            if consent["expires_at"] <= now:
+                connection.execute("UPDATE sales_email_consents SET status='expired' WHERE id=?", (consent["id"],))
+                connection.commit()
+                raise HTTPException(status_code=410, detail="Este link expirou. Solicita um novo formulário.")
+            lead = connection.execute("SELECT email,do_not_contact FROM sales_leads WHERE id=?", (consent["lead_id"],)).fetchone()
+            if not lead or not lead["email"] or lead["do_not_contact"]:
+                raise HTTPException(status_code=409, detail="Não foi possível confirmar a autorização deste contacto.")
+            connection.execute("UPDATE sales_email_consents SET status='confirmed',confirmed_at=?,consent_text=?,confirmation_source='public_form' WHERE id=? AND status='pending'", (now, data.consent_text.strip(), consent["id"]))
+            connection.execute("UPDATE sales_leads SET consent_status='opted_in',do_not_contact=FALSE,updated_at=? WHERE id=?", (now, consent["lead_id"]))
+            connection.execute("INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,'email_consent_confirmed','Autorização confirmada pelo próprio contacto; data: ' || ?)", (consent["lead_id"], now))
+            connection.commit()
+        return {"success": True, "message": "Autorização registada. Obrigado! Podes retirar a autorização a qualquer momento contactando a StudioMusic.AI."}
+
     @router.get("/campaigns")
     def list_campaigns(admin=Depends(admin_user)):
         with get_connection() as connection:
@@ -677,7 +768,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if campaign["status"] != "approved":
                 raise HTTPException(status_code=409, detail="A campanha precisa de aprovação e não pode estar em envio ou concluída.")
 
-            conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'"]
+            conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'", "email IS NOT NULL", "BTRIM(email)<>''", "EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=sales_leads.id AND c.status='confirmed')"]
             params = []
             if campaign["market"] != "both":
                 conditions.append("market=?")
@@ -735,6 +826,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                         JOIN sales_campaign_deliveries d ON d.lead_id=l.id
                         WHERE d.campaign_id=? AND d.lead_id=? AND d.status='pending'
                           AND l.consent_status='opted_in' AND l.do_not_contact=FALSE
+                          AND l.email IS NOT NULL AND BTRIM(l.email)<>''
+                          AND EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed')
                           AND l.status<>'disqualified'
                         FOR UPDATE OF l,d
                     """, (campaign_id, lead_id)).fetchone()
