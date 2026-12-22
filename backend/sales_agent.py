@@ -181,6 +181,7 @@ class LeadCreate(BaseModel):
 
 
 class LeadUpdate(BaseModel):
+    email: Optional[str] = Field(default=None, min_length=5, max_length=254, pattern=r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     status: Optional[str] = Field(default=None, pattern="^(new|qualified|contacted|interested|customer|disqualified)$")
     consent_status: Optional[str] = Field(default=None, pattern="^(unknown|opted_in|opted_out)$")
     do_not_contact: Optional[bool] = None
@@ -485,14 +486,31 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         changes = data.model_dump(exclude_unset=True)
         if not changes:
             raise HTTPException(status_code=400, detail="Nenhuma alteração indicada.")
-        fields = []
-        values = []
-        for key, value in changes.items():
-            fields.append(f"{key}=?")
-            values.append(value)
-        fields.append("updated_at=?")
-        values.extend([datetime.now(timezone.utc).isoformat(), lead_id])
         with get_connection() as connection:
+            current = connection.execute(
+                "SELECT email,consent_status,do_not_contact FROM sales_leads WHERE id=? FOR UPDATE",
+                (lead_id,)
+            ).fetchone()
+            if not current:
+                raise HTTPException(status_code=404, detail="Contacto não encontrado.")
+            if "email" in changes:
+                if not changes["email"]:
+                    raise HTTPException(status_code=400, detail="Indica um email válido.")
+                changes["email"] = str(changes["email"]).strip().lower()
+            effective_email = changes.get("email", current["email"])
+            effective_consent = changes.get("consent_status", current["consent_status"])
+            effective_do_not_contact = changes.get("do_not_contact", current["do_not_contact"])
+            if effective_consent == "opted_in" and not effective_email:
+                raise HTTPException(status_code=400, detail="Adiciona um email antes de registar consentimento.")
+            if effective_consent == "opted_in" and effective_do_not_contact:
+                raise HTTPException(status_code=400, detail="Retira a restrição de contacto antes de activar o consentimento.")
+            fields = []
+            values = []
+            for key, value in changes.items():
+                fields.append(f"{key}=?")
+                values.append(value)
+            fields.append("updated_at=?")
+            values.extend([datetime.now(timezone.utc).isoformat(), lead_id])
             cur = connection.execute(f"UPDATE sales_leads SET {', '.join(fields)} WHERE id=?", tuple(values))
             if cur.rowcount == 0:
                 raise HTTPException(status_code=404, detail="Contacto não encontrado.")
@@ -566,7 +584,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if campaign["status"] != "approved":
                 raise HTTPException(status_code=409, detail="A campanha precisa de aprovação e não pode estar em envio ou concluída.")
 
-            conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'"]
+            conditions = ["consent_status='opted_in'", "do_not_contact=FALSE", "status<>'disqualified'", "email IS NOT NULL", "BTRIM(email) <> ''"]
             params = []
             if campaign["market"] != "both":
                 conditions.append("market=?")
@@ -624,7 +642,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                         JOIN sales_campaign_deliveries d ON d.lead_id=l.id
                         WHERE d.campaign_id=? AND d.lead_id=? AND d.status='pending'
                           AND l.consent_status='opted_in' AND l.do_not_contact=FALSE
-                          AND l.status<>'disqualified'
+                          AND l.status<>'disqualified' AND l.email IS NOT NULL AND BTRIM(l.email) <> ''
                         FOR UPDATE OF l,d
                     """, (campaign_id, lead_id)).fetchone()
                     if not lead:
