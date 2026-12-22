@@ -501,6 +501,16 @@ if APP_ENV != "production":
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(CORS_ALLOWED_ORIGINS))
 
 if APP_ENV == "production":
+    preview_origins = [
+        origin for origin in CORS_ALLOWED_ORIGINS
+        if origin.endswith(".studiomusic-r63.pages.dev")
+        and origin != FRONTEND_ORIGIN
+    ]
+    if preview_origins:
+        raise RuntimeError(
+            "Remova origens de preview de CORS_ALLOWED_ORIGINS em produção."
+        )
+
     if not CORS_ALLOWED_ORIGINS:
         raise RuntimeError(
             "Configure CORS_ALLOWED_ORIGINS antes de iniciar em produção."
