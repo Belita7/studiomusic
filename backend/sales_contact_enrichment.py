@@ -89,6 +89,36 @@ def _fetch(url, expected_host):
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return None
 
+
+def _clean_email(value):
+    candidate = (value or "").strip().strip(".,;:()<>[]{}").lower()
+    if not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}", candidate):
+        return ""
+    local, domain = candidate.rsplit("@", 1)
+    blocked_domains = {"example.com", "test.com", "meusite.com", "domain.com", "wixpress.com", "sentry.io", "localhost"}
+    if domain.endswith((".wixpress.com", ".sentry.io")):
+        return ""
+    blocked_fragments = ("sentry", "wixpress", "wordpress", "example", "noreply", "no-reply", "donotreply", "webmaster")
+    if domain in blocked_domains or any(part in local for part in blocked_fragments):
+        return ""
+    return "" if ".." in candidate else candidate
+
+
+def _clean_phone(value):
+    raw = (value or "").strip()
+    digits = re.sub(r"\D", "", raw)
+    if digits.startswith("00"):
+        digits = digits[2:]
+        raw = "+" + digits
+    if not 9 <= len(digits) <= 15 or len(set(digits)) == 1:
+        return ""
+    return ("+" if raw.lstrip().startswith("+") else "") + digits
+
+
+def _valid_contact_page(url):
+    path = (urllib.parse.urlparse(url).path or "").lower()
+    return not re.search(r"\.(css|js|png|jpe?g|gif|svg|webp|ico|pdf|zip|woff2?|ttf|map)$", path)
+
 def discover_public_contacts(website):
     base = _normal_url(website or "")
     if not base:
@@ -119,37 +149,39 @@ def discover_public_contacts(website):
         body = " ".join(parser.text)
         if not found["email"]:
             emails = email_re.findall(html.replace(" [at] ", "@").replace(" (at) ", "@"))
-            found["email"] = next((e.lower() for e in emails if not e.lower().endswith((".png", ".jpg", ".webp"))), "")
+            found["email"] = next((clean for e in emails if (clean := _clean_email(e))), "")
         for tag, href in parser.links:
             absolute = urllib.parse.urljoin(url, href.strip())
             target = urllib.parse.urlparse(absolute)
             target_host = (target.hostname or "").lower()
             if href.lower().startswith("mailto:") and not found["email"]:
-                candidate = href[7:].split("?")[0].strip().lower()
-                if email_re.fullmatch(candidate):
+                candidate = _clean_email(href[7:].split("?")[0])
+                if candidate:
                     found["email"] = candidate
             if href.lower().startswith("tel:") and not found["phone"]:
-                candidate = href[4:].split("?")[0].strip()
-                if phone_re.fullmatch(candidate):
+                candidate = _clean_phone(href[4:].split("?")[0])
+                if candidate:
                     found["phone"] = candidate
             if target_host in SOCIAL_HOSTS:
                 key = SOCIAL_HOSTS[target_host]
                 if not found[key] and target.path.strip("/") and target.path.strip("/") not in ("share", "sharer"):
                     found[key] = urllib.parse.urlunparse((target.scheme, target.netloc, target.path, "", target.query, ""))
             if target_host in ("wa.me", "api.whatsapp.com", "www.whatsapp.com") and not found["whatsapp"]:
-                found["whatsapp"] = urllib.parse.urlunparse((target.scheme, target.netloc, target.path, "", target.query, ""))
+                wa_digits = re.sub(r"\D", "", target.path)
+                if 8 <= len(wa_digits) <= 15 and len(set(wa_digits)) > 1:
+                    found["whatsapp"] = "https://wa.me/" + wa_digits
             if target.hostname == host and target.scheme in ("http", "https"):
                 path = (target.path or "").lower()
                 if any(word in path for word in ("contact", "contacto", "contacts", "about", "sobre", "fale")):
                     candidate = _normal_url(absolute)
-                    if candidate and candidate not in visited and candidate not in queue and len(queue) + len(visited) < MAX_PAGES:
+                    if candidate and _valid_contact_page(candidate) and candidate not in visited and candidate not in queue and len(queue) + len(visited) < MAX_PAGES:
                         queue.append(candidate)
                     if not found["contact_page_url"]:
                         found["contact_page_url"] = _normal_url(absolute)
         if not found["phone"]:
             match = phone_re.search(body)
             if match:
-                found["phone"] = match.group(0).strip()
+                found["phone"] = _clean_phone(match.group(0))
         if found["email"] and found["phone"] and found["whatsapp"] and all(found[k] for k in ("instagram_url", "facebook_url", "linkedin_url")):
             break
     return {key: value for key, value in found.items() if value}

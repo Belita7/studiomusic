@@ -9,6 +9,7 @@ sys.path.insert(0, str(BACKEND))
 
 from sales_agent import LeadCreate, CampaignCreate, DeliveryReview, build_sales_agent_router  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
+from sales_contact_enrichment import _clean_email, _clean_phone, _valid_contact_page  # noqa: E402
 
 
 class SalesAgentModelTests(unittest.TestCase):
@@ -536,3 +537,19 @@ class ProspectApprovalConversionRegressionTests(unittest.TestCase):
     def test_provider_is_returned_for_ui_diagnostics(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('"ai_provider": ai_provider', source)
+
+
+class SalesContactEnrichmentTests(unittest.TestCase):
+    def test_rejects_placeholder_and_technical_emails(self):
+        self.assertEqual(_clean_email("info@meusite.com"), "")
+        self.assertEqual(_clean_email("f36cc48fb72b4d298c835f2793cf3b84@sentry-next.wixpress.com"), "")
+        self.assertEqual(_clean_email("contacto@bemdoce.ao"), "contacto@bemdoce.ao")
+
+    def test_rejects_short_or_invalid_phone_fragments(self):
+        self.assertEqual(_clean_phone("06 04"), "")
+        self.assertEqual(_clean_phone("111111111"), "")
+        self.assertEqual(_clean_phone("+244 924 556 077"), "+244924556077")
+
+    def test_contact_page_must_not_be_a_static_asset(self):
+        self.assertFalse(_valid_contact_page("https://example.ao/wp-content/styles.css?ver=1"))
+        self.assertTrue(_valid_contact_page("https://example.ao/contactos/"))
