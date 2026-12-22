@@ -9,6 +9,9 @@ on:
       - "backend/sales_agent.py"
       - "backend/sales_contact_enrichment.py"
       - "frontend/sales-agent.js"
+      - "frontend/planos.js"
+      - "frontend/login.js"
+      - "frontend/register.js"
       - "backend/tests/test_sales_agent.py"
       - ".github/workflows/sales-agent-checks.yml"
   push:
@@ -42,4 +45,8 @@ jobs:
       - name: Run Sales Agent regression tests
         run: python -m unittest discover -s backend/tests -p 'test_sales_agent.py' -v
       - name: Check JavaScript syntax
-        run: node --check frontend/sales-agent.js
+        run: |
+          node --check frontend/sales-agent.js
+          node --check frontend/planos.js
+          node --check frontend/login.js
+          node --check frontend/register.js
