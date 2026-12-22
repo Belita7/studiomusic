@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 from functools import lru_cache
 from decimal import Decimal
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, unquote
 import ipaddress
 import socket
 
@@ -4562,28 +4562,52 @@ def music_hub_inline_audio(song_id: int):
 
 
 @app.post("/api/analytics/event")
-def register_site_analytics_event(data: MusicHubAnalyticsEvent, request: Request):
-    """Regista eventos agregáveis sem guardar IP, email ou outros dados pessoais."""
+def register_site_analytics_event(
+    data: MusicHubAnalyticsEvent,
+    request: Request,
+    authorization: Optional[str] = Header(default=None, alias="Authorization")
+):
+    """Regista métricas agregadas; nunca persiste IP nem User-Agent."""
     user_agent = (request.headers.get("user-agent") or "").lower()
-    if any(marker in user_agent for marker in ("bot", "crawler", "spider", "preview")):
-        return {"success": True, "ignored": True}
+    if any(marker in user_agent for marker in ("bot", "crawler", "spider", "preview", "headless")):
+        return {"success": True, "ignored": True, "reason": "automated_traffic"}
+
+    user_id = None
+    token_value = extract_bearer_token(authorization)
+    if token_value:
+        try:
+            payload = decode_token(token_value)
+            candidate_id = int(payload.get("user_id") or payload.get("sub"))
+            account = get_user_by_id(candidate_id)
+            if account and account.get("is_active", 1):
+                if bool(account.get("is_admin", 0)):
+                    return {"success": True, "ignored": True, "reason": "admin_activity"}
+                user_id = candidate_id
+        except (HTTPException, TypeError, ValueError):
+            user_id = None
+
     page = data.page.strip()
     if not page.startswith("/") or len(page) > 180:
         page = "/"
+
+    # Cidade/região só existem se os headers correspondentes estiverem activos no Cloudflare.
+    country = (request.headers.get("cf-ipcountry") or "").strip().upper()[:2] or None
+    region = unquote(request.headers.get("cf-region") or "").strip()[:100] or None
+    city = unquote(request.headers.get("cf-ipcity") or "").strip()[:100] or None
+    if country in {"XX", "T1"}:
+        country = None
+
     with get_connection() as connection:
         connection.execute(
             """
             INSERT INTO site_analytics_events
-                (visitor_id, event_type, source, page, song_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (visitor_id, event_type, source, page, song_id, created_at,
+                 user_id, country_code, region_name, city_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                data.visitor_id,
-                data.event_type,
-                data.source,
-                page,
-                data.song_id,
-                datetime.utcnow().isoformat()
+                data.visitor_id, data.event_type, data.source, page, data.song_id,
+                datetime.utcnow().isoformat(), user_id, country, region, city
             )
         )
     return {"success": True}
@@ -4598,14 +4622,13 @@ def admin_music_hub_analytics(admin=Depends(require_admin)):
             SELECT
                 COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views,
                 COUNT(DISTINCT visitor_id) FILTER (WHERE event_type = 'page_view') AS unique_visitors,
+                COUNT(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL) AS registered_accounts,
                 COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays,
                 COUNT(DISTINCT visitor_id) FILTER (
                     WHERE event_type = 'page_view'
                       AND visitor_id IN (
-                          SELECT visitor_id
-                          FROM site_analytics_events
-                          GROUP BY visitor_id
-                          HAVING MIN(created_at) >= ?
+                          SELECT visitor_id FROM site_analytics_events
+                          GROUP BY visitor_id HAVING MIN(created_at) >= ?
                       )
                 ) AS new_visitors
             FROM site_analytics_events
@@ -4621,8 +4644,21 @@ def admin_music_hub_analytics(admin=Depends(require_admin)):
                    COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays
             FROM site_analytics_events
             WHERE created_at >= ?
-            GROUP BY source
-            ORDER BY source
+            GROUP BY source ORDER BY source
+            """,
+            (since,)
+        ).fetchall()
+        geography = connection.execute(
+            """
+            SELECT country_code, region_name, city_name,
+                   COUNT(DISTINCT visitor_id) FILTER (WHERE event_type = 'page_view') AS visitors,
+                   COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views
+            FROM site_analytics_events
+            WHERE created_at >= ? AND event_type = 'page_view'
+              AND (country_code IS NOT NULL OR region_name IS NOT NULL OR city_name IS NOT NULL)
+            GROUP BY country_code, region_name, city_name
+            ORDER BY visitors DESC, page_views DESC
+            LIMIT 50
             """,
             (since,)
         ).fetchall()
@@ -4631,12 +4667,8 @@ def admin_music_hub_analytics(admin=Depends(require_admin)):
             SELECT e.song_id, s.title, COUNT(*) AS plays
             FROM site_analytics_events e
             LEFT JOIN songs s ON s.id = e.song_id
-            WHERE e.event_type = 'play_start'
-              AND e.created_at >= ?
-              AND e.song_id IS NOT NULL
-            GROUP BY e.song_id, s.title
-            ORDER BY plays DESC
-            LIMIT 10
+            WHERE e.event_type = 'play_start' AND e.created_at >= ? AND e.song_id IS NOT NULL
+            GROUP BY e.song_id, s.title ORDER BY plays DESC LIMIT 10
             """,
             (since,)
         ).fetchall()
@@ -4646,9 +4678,7 @@ def admin_music_hub_analytics(admin=Depends(require_admin)):
                    COUNT(*) FILTER (WHERE event_type = 'page_view') AS page_views,
                    COUNT(*) FILTER (WHERE event_type = 'play_start') AS plays
             FROM site_analytics_events
-            WHERE created_at >= ?
-            GROUP BY LEFT(created_at, 10)
-            ORDER BY day
+            WHERE created_at >= ? GROUP BY LEFT(created_at, 10) ORDER BY day
             """,
             (since,)
         ).fetchall()
@@ -4663,13 +4693,16 @@ def admin_music_hub_analytics(admin=Depends(require_admin)):
         "period_days": 30,
         "page_views": int(total_data.get("page_views") or 0),
         "unique_visitors": unique_visitors,
+        "registered_accounts": int(total_data.get("registered_accounts") or 0),
         "returning_visitors": max(0, unique_visitors - new_visitors),
         "new_visitors": new_visitors,
         "plays": int(total_data.get("plays") or 0),
         "public_studiomusic_tracks": int(track_total or 0),
         "sources": [dict(row) for row in sources],
+        "geography": [dict(row) for row in geography],
         "top_tracks": [dict(row) for row in top_tracks],
-        "daily": [dict(row) for row in daily]
+        "daily": [dict(row) for row in daily],
+        "visitor_count_note": "Visitantes únicos são IDs de navegador, não uma contagem verificada de pessoas."
     }
 
 
@@ -7136,9 +7169,17 @@ async def startup_event():
                 source TEXT NOT NULL CHECK (source IN ('hub', 'app')),
                 page TEXT NOT NULL,
                 song_id BIGINT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                user_id BIGINT,
+                country_code TEXT,
+                region_name TEXT,
+                city_name TEXT
             )
         """)
+        connection.execute("ALTER TABLE site_analytics_events ADD COLUMN IF NOT EXISTS user_id BIGINT")
+        connection.execute("ALTER TABLE site_analytics_events ADD COLUMN IF NOT EXISTS country_code TEXT")
+        connection.execute("ALTER TABLE site_analytics_events ADD COLUMN IF NOT EXISTS region_name TEXT")
+        connection.execute("ALTER TABLE site_analytics_events ADD COLUMN IF NOT EXISTS city_name TEXT")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_created ON site_analytics_events(created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_visitor ON site_analytics_events(visitor_id, created_at)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_site_analytics_song ON site_analytics_events(song_id, event_type, created_at)")
