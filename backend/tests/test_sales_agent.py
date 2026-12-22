@@ -345,9 +345,6 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(connection.prospect["lead_id"], 77)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmartProspectingModelTests(unittest.TestCase):
     def test_prospect_search_defaults_to_all_four_segments(self):
@@ -482,3 +479,79 @@ class ProspectApprovalConversionRegressionTests(unittest.TestCase):
     def test_provider_is_returned_for_ui_diagnostics(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('"ai_provider": ai_provider', source)
+
+
+class SalesAgentEmailEligibilityTests(unittest.TestCase):
+    def test_lead_update_accepts_valid_email_and_rejects_invalid_email(self):
+        from sales_agent import LeadUpdate
+        self.assertEqual(LeadUpdate(email="Contact@example.org").email, "Contact@example.org")
+        with self.assertRaises(ValidationError):
+            LeadUpdate(email="not-an-email")
+
+    def test_opt_in_requires_email_and_respects_do_not_contact(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('if effective_consent == "opted_in" and not effective_email:', source)
+        self.assertIn('if effective_consent == "opted_in" and effective_do_not_contact:', source)
+
+    def test_campaign_delivery_filters_missing_email_before_reserving(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"email IS NOT NULL"', source)
+        self.assertIn('BTRIM(email) <>', source)
+        self.assertIn("BTRIM(l.email) <> ''", source)
+
+    def test_update_route_saves_email_and_keeps_consent_unknown(self):
+        from sales_agent import LeadUpdate
+        class Cursor:
+            rowcount = 1
+            def fetchone(self):
+                return {"email": None, "consent_status": "unknown", "do_not_contact": False}
+        class Connection:
+            def __init__(self):
+                self.updates = []
+                self.committed = False
+            def __enter__(self): return self
+            def __exit__(self, exc_type, exc, tb): return False
+            def execute(self, sql, params=None):
+                if "UPDATE sales_leads SET" in sql:
+                    self.updates.append((sql, params))
+                return Cursor()
+            def commit(self): self.committed = True
+        connection = Connection()
+        router = build_sales_agent_router(
+            lambda: connection,
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        endpoint = next(route.endpoint for route in router.routes
+                        if getattr(route, "path", "").endswith("/leads/{lead_id}"))
+        result = endpoint(19, LeadUpdate(email="  Person@Example.org  "), admin={"id": 1})
+        self.assertTrue(result["success"])
+        self.assertEqual(connection.updates[0][1][0], "person@example.org")
+        self.assertTrue(connection.committed)
+
+    def test_update_route_rejects_opt_in_without_email(self):
+        from sales_agent import LeadUpdate
+        from fastapi import HTTPException
+        class Cursor:
+            rowcount = 1
+            def fetchone(self):
+                return {"email": None, "consent_status": "unknown", "do_not_contact": False}
+        class Connection:
+            def __enter__(self): return self
+            def __exit__(self, exc_type, exc, tb): return False
+            def execute(self, sql, params=None): return Cursor()
+            def commit(self): raise AssertionError("Não deve fazer commit.")
+        router = build_sales_agent_router(
+            lambda: Connection(),
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        endpoint = next(route.endpoint for route in router.routes
+                        if getattr(route, "path", "").endswith("/leads/{lead_id}"))
+        with self.assertRaises(HTTPException) as error:
+            endpoint(19, LeadUpdate(consent_status="opted_in"), admin={"id": 1})
+        self.assertEqual(error.exception.status_code, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
