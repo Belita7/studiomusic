@@ -59,6 +59,12 @@ function renderCampaigns(items){$("campaignsTable").innerHTML=items.length?items
 }
 $("leadForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/leads",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Contacto guardado.");load()}catch(e){toast(e.message)}};
 $("campaignForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/campaigns",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Campanha guardada como rascunho.");load()}catch(e){toast(e.message)}};
+$("clearEventsBtn").onclick=async()=>{
+ if(!confirm("Limpar o histórico operacional? Os registos de envio, resultados incertos, revisões de entregas e campanhas serão preservados. Contactos, oportunidades e campanhas também não serão apagados."))return;
+ const button=$("clearEventsBtn");button.disabled=true;
+ try{const result=await api("/api/admin/sales-agent/events",{method:"DELETE"});const feed=await api("/api/admin/sales-agent/events");$("events").innerHTML=feed.events.length?feed.events.map(x=>'<div class="event"><strong>'+esc(x.event_type)+'</strong> · '+esc(x.lead_name||x.campaign_name||"Sistema")+' · '+esc(x.details)+' <span class="muted">'+esc(date(x.created_at))+'</span></div>').join(""):"<p class='muted'>Ainda não existem actividades.</p>";toast("Actividade limpa: "+Number(result.deleted||0)+" registos removidos. Auditoria de envios preservada.");}
+ catch(e){toast(e.message)}finally{button.disabled=false}
+};
 $("deliveryFilter").onchange=()=>loadDeliveries().catch(e=>toast(e.message));
 $("refreshBtn").onclick=()=>load().catch(e=>toast(e.message));$("leadSearch").oninput=()=>load().catch(e=>toast(e.message));
 load().catch(e=>{toast(e.message);if(/autenticação|token|credenciais/i.test(e.message))location.replace("admin.html")});

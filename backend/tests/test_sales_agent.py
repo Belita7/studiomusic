@@ -345,9 +345,6 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(connection.prospect["lead_id"], 77)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmartProspectingModelTests(unittest.TestCase):
     def test_prospect_search_defaults_to_all_four_segments(self):
@@ -482,3 +479,47 @@ class ProspectApprovalConversionRegressionTests(unittest.TestCase):
     def test_provider_is_returned_for_ui_diagnostics(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('"ai_provider": ai_provider', source)
+
+
+class SalesAgentActivityClearTests(unittest.TestCase):
+    def test_clear_activity_preserves_email_and_delivery_audit(self):
+        from sales_agent import build_sales_agent_router
+
+        class Cursor:
+            rowcount = 4
+
+        class Connection:
+            def __init__(self):
+                self.sql = ""
+                self.committed = False
+            def __enter__(self):
+                return self
+            def __exit__(self, exc_type, exc, tb):
+                return False
+            def execute(self, sql, params=None):
+                self.sql = sql
+                return Cursor()
+            def commit(self):
+                self.committed = True
+
+        connection = Connection()
+        router = build_sales_agent_router(
+            lambda: connection,
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        endpoint = next(
+            route.endpoint for route in router.routes
+            if getattr(route, "path", "").endswith("/events") and "DELETE" in getattr(route, "methods", set())
+        )
+        result = endpoint(admin={"id": 1})
+        self.assertEqual(result, {"success": True, "deleted": 4})
+        self.assertIn("DELETE FROM sales_agent_events", connection.sql)
+        for event in ("email_sent", "email_delivery_uncertain", "delivery_manually_reviewed",
+                      "campaign_send_interrupted", "campaign_send_finished"):
+            self.assertIn(event, connection.sql)
+        self.assertTrue(connection.committed)
+
+
+if __name__ == "__main__":
+    unittest.main()
