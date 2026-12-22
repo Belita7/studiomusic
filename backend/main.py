@@ -4906,8 +4906,19 @@ def create_payment_request(
             detail="O plano gratuito não necessita de pagamento."
         )
 
-    # O preço é obtido da base de dados.
-    # Nunca aceitar o preço enviado pelo navegador.
+    # A moeda e o preço são obtidos da base de dados.
+    # Nunca aceitar o preço/moeda enviados pelo navegador.
+    plan_currency = str(plan.get("currency") or "AOA").upper()
+    if payment_method in {"bank_transfer", "multicaixa_express", "usdc"} and plan_currency != "AOA":
+        raise HTTPException(
+            status_code=400,
+            detail="Este método de pagamento só está disponível para planos em AOA."
+        )
+    if payment_method == "unifi_transfer" and plan_currency not in {"AOA", "USD"}:
+        raise HTTPException(
+            status_code=400,
+            detail="A transferência UniFi só suporta planos em AOA ou USD."
+        )
 
     amount = float(
         plan.get("price", 0)
@@ -4966,11 +4977,17 @@ def create_payment_request(
             "wallet_address": P2P_USDC_WALLET_ADDRESS
         })
     elif payment_method == "unifi_transfer" and P2P_USD_AOA_RATE > 0:
+        transfer_amount = (
+            Decimal(str(amount))
+            if plan_currency == "USD"
+            else Decimal(str(amount)) / P2P_USD_AOA_RATE
+        )
         response.update({
-            "transfer_amount_usd": str((Decimal(str(amount)) / P2P_USD_AOA_RATE).quantize(Decimal("0.01"))),
-            "transfer_currency": "USD",
-            "aoa_per_usd": str(P2P_USD_AOA_RATE)
+            "transfer_amount_usd": str(transfer_amount.quantize(Decimal("0.01"))),
+            "transfer_currency": "USD"
         })
+        if plan_currency == "AOA":
+            response["aoa_per_usd"] = str(P2P_USD_AOA_RATE)
     return response
 @app.post("/api/bitpay/checkout")
 def create_bitpay_checkout(
