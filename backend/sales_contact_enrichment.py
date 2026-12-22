@@ -92,7 +92,7 @@ def _fetch(url, expected_host):
 
 def _clean_email(value):
     candidate = (value or "").strip().strip(".,;:()<>[]{}").lower()
-    if not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}", candidate):
+    if not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}", candidate):
         return ""
     local, domain = candidate.rsplit("@", 1)
     blocked_domains = {"example.com", "test.com", "meusite.com", "domain.com", "wixpress.com", "sentry.io", "localhost"}
@@ -104,7 +104,7 @@ def _clean_email(value):
 
 def _clean_phone(value):
     raw = (value or "").strip()
-    digits = re.sub(r"\\D", "", raw)
+    digits = re.sub(r"\D", "", raw)
     if digits.startswith("00"):
         digits = digits[2:]
         raw = "+" + digits
@@ -115,7 +115,7 @@ def _clean_phone(value):
 
 def _valid_contact_page(url):
     path = (urllib.parse.urlparse(url).path or "").lower()
-    return not re.search(r"\\.(css|js|png|jpe?g|gif|svg|webp|ico|pdf|zip|woff2?|ttf|map)$", path)
+    return not re.search(r"\.(css|js|png|jpe?g|gif|svg|webp|ico|pdf|zip|woff2?|ttf|map)$", path)
 
 def discover_public_contacts(website):
     base = _normal_url(website or "")
@@ -165,7 +165,7 @@ def discover_public_contacts(website):
                 if not found[key] and target.path.strip("/") and target.path.strip("/") not in ("share", "sharer"):
                     found[key] = urllib.parse.urlunparse((target.scheme, target.netloc, target.path, "", target.query, ""))
             if target_host in ("wa.me", "api.whatsapp.com", "www.whatsapp.com") and not found["whatsapp"]:
-                wa_digits = re.sub(r"\\D", "", target.path)
+                wa_digits = re.sub(r"\D", "", target.path)
                 if 8 <= len(wa_digits) <= 15 and len(set(wa_digits)) > 1:
                     found["whatsapp"] = "https://wa.me/" + wa_digits
             if target.hostname == host and target.scheme in ("http", "https"):
