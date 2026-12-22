@@ -124,6 +124,17 @@ def init_sales_agent_schema(get_connection):
         """)
         # AI-discovered opportunities may be approved before a public email is known.
         connection.execute("ALTER TABLE sales_leads ALTER COLUMN email DROP NOT NULL")
+        for column, sql_type in (
+            ("phone", "TEXT NOT NULL DEFAULT ''"),
+            ("whatsapp", "TEXT NOT NULL DEFAULT ''"),
+            ("instagram_url", "TEXT NOT NULL DEFAULT ''"),
+            ("facebook_url", "TEXT NOT NULL DEFAULT ''"),
+            ("linkedin_url", "TEXT NOT NULL DEFAULT ''"),
+            ("contact_page_url", "TEXT NOT NULL DEFAULT ''"),
+            ("contact_source_url", "TEXT NOT NULL DEFAULT ''"),
+            ("contact_checked_at", "TIMESTAMPTZ"),
+        ):
+            connection.execute(f"ALTER TABLE sales_leads ADD COLUMN IF NOT EXISTS {column} {sql_type}")
         connection.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_leads_email_lower
             ON sales_leads (LOWER(email))
@@ -553,6 +564,55 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             """, (lead_id, ", ".join(changes.keys())))
             connection.commit()
         return {"success": True}
+
+    @router.post("/leads/{lead_id}/enrich")
+    def enrich_lead_contacts(lead_id: int, admin=Depends(admin_user)):
+        from sales_contact_enrichment import discover_public_contacts
+        with get_connection() as connection:
+            lead = connection.execute(
+                "SELECT id, name, website FROM sales_leads WHERE id=?",
+                (lead_id,)
+            ).fetchone()
+            if not lead:
+                raise HTTPException(status_code=404, detail="Contacto não encontrado.")
+            website = (lead["website"] or "").strip()
+            if not website:
+                raise HTTPException(status_code=400, detail="Este contacto ainda não tem um website público para pesquisar.")
+            contacts = discover_public_contacts(website)
+            if not contacts:
+                connection.execute(
+                    "UPDATE sales_leads SET contact_checked_at=NOW(), updated_at=NOW() WHERE id=?",
+                    (lead_id,)
+                )
+                connection.execute(
+                    "INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,?,?)",
+                    (lead_id, "contact_enrichment_empty", "Pesquisa no website público sem contactos verificáveis.")
+                )
+                connection.commit()
+                return {"success": True, "found": 0, "message": "Não foram encontrados contactos verificáveis no website."}
+            assignments = []
+            values = []
+            for key in ("email", "phone", "whatsapp", "instagram_url", "facebook_url",
+                        "linkedin_url", "contact_page_url"):
+                value = contacts.get(key)
+                if value:
+                    # Never overwrite a value already captured in the CRM.
+                    assignments.append(f"{key}=CASE WHEN COALESCE({key},'')='' THEN ? ELSE {key} END")
+                    values.append(value)
+            assignments.extend(["contact_source_url=?", "contact_checked_at=NOW()", "updated_at=NOW()"])
+            values.extend([website, lead_id])
+            connection.execute(
+                "UPDATE sales_leads SET " + ", ".join(assignments) + " WHERE id=?",
+                tuple(values)
+            )
+            connection.execute(
+                "INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,?,?)",
+                (lead_id, "contact_enriched", "Dados públicos encontrados: " + ", ".join(sorted(contacts.keys())) +
+                 ". Fonte verificada: " + website)
+            )
+            connection.commit()
+        return {"success": True, "found": len(contacts), "contacts": contacts,
+                "message": "Dados públicos guardados. Isto não altera o consentimento nem envia mensagens."}
 
     @router.get("/campaigns")
     def list_campaigns(admin=Depends(admin_user)):
