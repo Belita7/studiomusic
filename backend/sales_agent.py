@@ -250,6 +250,9 @@ class ProspectSearchRequest(BaseModel):
 class ProspectReview(BaseModel):
     status: str = Field(pattern="^(approved|rejected)$")
 
+class ApprovedProspectDelete(BaseModel):
+    ids: list[int] = Field(default_factory=list, max_length=300)
+
 class LeadCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=5, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -1230,14 +1233,23 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         return {"success": True, "prospect_id": prospect_id, "lead_id": lead_id, "status": data.status}
 
     @router.delete("/prospecting/approved")
-    def delete_approved_prospects(admin=Depends(admin_user)):
-        """Remove approved AI prospects and CRM leads only when no compliance audit depends on them."""
+    def delete_approved_prospects(data: ApprovedProspectDelete = None, admin=Depends(admin_user)):
+        """Delete selected approved prospects; empty ids means all approved prospects."""
         deleted_prospects = deleted_contacts = skipped = 0
+        selected_ids = list(dict.fromkeys(data.ids)) if data and data.ids else None
         with get_connection() as connection:
-            rows = connection.execute("""
-                SELECT id, lead_id FROM sales_prospects
-                WHERE status='approved' ORDER BY id FOR UPDATE
-            """).fetchall()
+            if selected_ids:
+                placeholders = ",".join("?" for _ in selected_ids)
+                rows = connection.execute(f"""
+                    SELECT id, lead_id FROM sales_prospects
+                    WHERE status='approved' AND id IN ({placeholders})
+                    ORDER BY id FOR UPDATE
+                """, tuple(selected_ids)).fetchall()
+            else:
+                rows = connection.execute("""
+                    SELECT id, lead_id FROM sales_prospects
+                    WHERE status='approved' ORDER BY id FOR UPDATE
+                """).fetchall()
             for prospect in rows:
                 lead_id = prospect["lead_id"]
                 if lead_id:
