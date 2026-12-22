@@ -345,9 +345,6 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(connection.prospect["lead_id"], 77)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmartProspectingModelTests(unittest.TestCase):
     def test_prospect_search_defaults_to_all_four_segments(self):
@@ -522,3 +519,7 @@ class SalesAgentActivityClearTests(unittest.TestCase):
                       "campaign_send_interrupted", "campaign_send_finished"):
             self.assertIn(event, connection.sql)
         self.assertTrue(connection.committed)
+
+
+if __name__ == "__main__":
+    unittest.main()
