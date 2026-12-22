@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "backend/main.py"
+      - "backend/cors_config.py"
+      - "backend/tests/test_cors_config.py"
       - "backend/sales_agent.py"
       - "backend/sales_contact_enrichment.py"
       - "frontend/sales-agent.js"
@@ -32,9 +34,11 @@ jobs:
         with:
           node-version: "22"
       - name: Check Python syntax
-        run: python -m py_compile backend/main.py backend/sales_agent.py backend/sales_contact_enrichment.py
+        run: python -m py_compile backend/main.py backend/cors_config.py backend/sales_agent.py backend/sales_contact_enrichment.py
       - name: Install test dependencies
         run: pip install fastapi==0.141.1 pydantic==2.13.5
+      - name: Run CORS configuration tests
+        run: python -m unittest discover -s backend/tests -p 'test_cors_config.py' -v
       - name: Run Sales Agent regression tests
         run: python -m unittest discover -s backend/tests -p 'test_sales_agent.py' -v
       - name: Check JavaScript syntax
