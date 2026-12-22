@@ -158,7 +158,7 @@ def init_sales_agent_schema(get_connection):
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_email_consents_lead ON sales_email_consents(lead_id,status)")
         # Legacy flags without proof are not valid consent.
         connection.execute("""
-            UPDATE sales_leads l SET consent_status='unknown',do_not_contact=TRUE,updated_at=NOW()
+            UPDATE sales_leads l SET consent_status='unknown',updated_at=NOW()
             WHERE l.consent_status='opted_in' AND NOT EXISTS (
                 SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed'
             )
@@ -551,6 +551,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.post("/leads")
     def create_lead(data: LeadCreate, admin=Depends(admin_user)):
+        if data.consent_status == "opted_in":
+            raise HTTPException(status_code=403, detail="Um contacto novo só pode ficar elegível depois de confirmar o formulário de autorização.")
         email = str(data.email).strip().lower()
         now = datetime.now(timezone.utc).isoformat()
         try:
@@ -692,7 +694,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 raise HTTPException(status_code=404, detail="Link de autorização inválido.")
             if consent["status"] != "pending":
                 raise HTTPException(status_code=410, detail="Este pedido já foi utilizado ou expirou.")
-            if consent["expires_at"] <= now:
+            if consent["expires_at"] <= datetime.now(timezone.utc):
                 connection.execute("UPDATE sales_email_consents SET status='expired' WHERE id=?", (consent["id"],))
                 connection.commit()
                 raise HTTPException(status_code=410, detail="Este link expirou. Solicita um novo formulário.")
