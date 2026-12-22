@@ -346,6 +346,42 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(connection.prospect["lead_id"], 77)
 
 
+
+class EmailConsentEvidenceTests(unittest.TestCase):
+    def test_admin_cannot_grant_email_consent_manually(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        create = source.split('    @router.post("/leads")', 1)[1].split('    @router.patch("/leads/{lead_id}")', 1)[0]
+        update = source.split('    @router.patch("/leads/{lead_id}")', 1)[1].split('    @router.post("/leads/{lead_id}/enrich")', 1)[0]
+        self.assertIn('data.consent_status == "opted_in"', create)
+        self.assertIn('changes.get("consent_status") == "opted_in"', update)
+        self.assertIn("403", update)
+
+    def test_campaign_eligibility_requires_confirmed_evidence_and_email(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        send = source.split('    @router.post("/campaigns/{campaign_id}/send")', 1)[1].split('    @router.get("/deliveries")', 1)[0]
+        self.assertGreaterEqual(send.count("sales_email_consents"), 2)
+        self.assertIn("c.status='confirmed'", send)
+        self.assertIn("email IS NOT NULL", send)
+        self.assertIn("BTRIM(email)<>''", send)
+
+    def test_public_confirmation_records_explicit_consent(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        public_get = source.split('    @router.get("/consent/{token}")', 1)[1].split('    @router.post("/consent/{token}")', 1)[0]
+        public_post = source.split('    @router.post("/consent/{token}")', 1)[1].split('    @router.get("/campaigns")', 1)[0]
+        self.assertNotIn("Depends(admin_user)", public_get)
+        self.assertNotIn("Depends(admin_user)", public_post)
+        self.assertIn("data.accepted", public_post)
+        self.assertIn("confirmed_at", public_post)
+        self.assertIn("consent_text", public_post)
+        self.assertIn("confirmation_source='public_form'", public_post)
+        self.assertIn("consent_status='opted_in'", public_post)
+
+    def test_legacy_opted_in_without_evidence_is_demoted(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn("SET consent_status='unknown'", source)
+        self.assertIn("NOT EXISTS (", source)
+        self.assertIn("c.status='confirmed'", source)
+
 if __name__ == "__main__":
     unittest.main()
 
