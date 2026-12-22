@@ -567,6 +567,11 @@ class SalesAgentCleanupFeatureTests(unittest.TestCase):
         self.assertIn("DELETE FROM sales_leads", route)
         self.assertIn("DELETE FROM sales_prospects", route)
         self.assertIn('"skipped": skipped', route)
+        # psycopg2 treats percent signs as placeholders when query parameters are supplied.
+        self.assertIn("event_type NOT LIKE '%%consent%%'", route)
+        self.assertIn("event_type NOT LIKE 'email_%%'", route)
+        self.assertIn("event_type NOT LIKE 'delivery_%%'", route)
+        self.assertIn("event_type NOT LIKE 'campaign_send_%%'", route)
 
     def test_recent_history_cleanup_preserves_consent_email_and_delivery_audit(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
