@@ -585,3 +585,27 @@ class SalesAgentCleanupFeatureTests(unittest.TestCase):
         self.assertIn('id="clearEventsBtn"', html)
         self.assertIn('if(!confirm("Apagar TODAS as oportunidades aprovadas', js)
         self.assertIn('if(!confirm("Limpar o histórico operacional recente?', js)
+
+
+class ApprovedProspectSelectionTests(unittest.TestCase):
+    def test_delete_request_accepts_selected_ids_and_empty_means_all(self):
+        from sales_agent import ApprovedProspectDelete
+        self.assertEqual(ApprovedProspectDelete(ids=[2, 4]).ids, [2, 4])
+        self.assertEqual(ApprovedProspectDelete().ids, [])
+
+    def test_cleanup_route_filters_selected_ids_and_rechecks_approved_status(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        route = source.split('    @router.delete("/prospecting/approved")', 1)[1].split('    @router.get("/events")', 1)[0]
+        self.assertIn("data: ApprovedProspectDelete = None", route)
+        self.assertIn("id IN ({placeholders})", route)
+        self.assertIn("status='approved' AND id IN", route)
+        self.assertIn("DELETE FROM sales_prospects WHERE id=? AND status='approved'", route)
+
+    def test_approved_prospects_ui_has_individual_and_select_all_actions(self):
+        html = (BACKEND.parent / "frontend" / "sales-agent.html").read_text(encoding="utf-8")
+        js = (BACKEND.parent / "frontend" / "sales-agent.js").read_text(encoding="utf-8")
+        self.assertIn('id="selectAllApprovedProspects"', html)
+        self.assertIn('id="deleteSelectedApprovedProspects"', html)
+        self.assertIn('data-delete-approved=', js)
+        self.assertIn('data-approved-select=', js)
+        self.assertIn('data-approved-select', js)
