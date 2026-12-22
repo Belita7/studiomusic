@@ -274,7 +274,7 @@ function renderPlans(plans) {
                     <li><span class="material-icons">check_circle</span> Inclui ${plan.monthly_song_limit} músicas por período de 30 dias</li>
                 </ul>
             </div>
-            <button class="btn-submit select-plan-btn" data-id="${Number(plan.id)}" data-name="${escapeHTML(plan.name)}" data-price="${Number(plan.price)}">
+            <button class="btn-submit select-plan-btn" data-id="${Number(plan.id)}" data-name="${escapeHTML(plan.name)}" data-price="${Number(plan.price)}" data-currency="${escapeHTML(plan.currency || "AOA")}">
                 ${isFree ? 'Plano Atual / Gratuito' : 'Submeter Subscrição'}
             </button>
         `;
@@ -299,7 +299,8 @@ function renderPlans(plans) {
             }
 
             selectedPlanId = button.dataset.id;
-            modalPlanName.textContent = `Plano: ${button.dataset.name} (${price.toLocaleString("pt-PT")} AOA)`;
+            const currency = button.dataset.currency || "AOA";
+            modalPlanName.textContent = `Plano: ${button.dataset.name} (${price.toLocaleString("pt-PT")} ${currency})`;
             paymentModal.style.display = "flex";
         });
     });
@@ -356,7 +357,7 @@ if (confirmPaymentBtn) {
         } catch (error) {
             showMessage(error.message, "error");
         } finally {
-            confirmPaymentBtn.disabled = false;
+            confirmPaymentBtn.disabled = !getToken() || configuredPaymentMethods.length === 0;
             confirmPaymentBtn.textContent = "Submeter Pedido de Pagamento";
         }
     });
