@@ -190,25 +190,45 @@ async function initPage() {
         // Dados pessoais e métodos de pagamento só são consultados após login.
         if (!token) return;
 
+        // Nunca permitir o envio com opções estáticas ou desactualizadas do HTML.
+        configuredPaymentMethods = [];
+        if (confirmPaymentBtn) confirmPaymentBtn.disabled = true;
+        if (paymentMethodSelect) {
+            paymentMethodSelect.innerHTML = '<option value="">A carregar métodos de pagamento...</option>';
+        }
+
         try {
             const methodsRes = await fetch(PAYMENT_OPTIONS_ENDPOINT, {
                 headers: { "Authorization": `Bearer ${token}` }
             });
-            if (methodsRes.ok) {
-                const methodsData = await methodsRes.json();
-                configuredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
-                if (paymentMethodSelect) {
-                    paymentMethodSelect.innerHTML = configuredPaymentMethods.length
-                        ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
-                            `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
-                        ).join("")
-                        : '<option value="">Nenhum método P2P configurado</option>';
-                    if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
-                    renderPaymentMethodHelp();
-                }
+            if (!methodsRes.ok) {
+                throw new Error(`Não foi possível carregar métodos de pagamento (HTTP ${methodsRes.status}).`);
+            }
+
+            const methodsData = await methodsRes.json();
+            configuredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
+
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = configuredPaymentMethods.length
+                    ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
+                        `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
+                    ).join("")
+                    : '<option value="">Nenhum método P2P disponível</option>';
+                renderPaymentMethodHelp();
+            }
+
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
+            if (!configuredPaymentMethods.length) {
+                showMessage("Não há métodos de pagamento disponíveis neste momento.", "info");
             }
         } catch (methodsError) {
             console.warn("Não foi possível obter métodos P2P.", methodsError);
+            configuredPaymentMethods = [];
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = '<option value="">Métodos de pagamento indisponíveis</option>';
+            }
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = true;
+            showMessage("Não foi possível carregar os métodos de pagamento. Tenta novamente mais tarde.", "error");
         }
 
         const subRes = await fetch(MY_SUB_ENDPOINT, {
