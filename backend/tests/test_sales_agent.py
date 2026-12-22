@@ -345,9 +345,6 @@ class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
         self.assertEqual(connection.prospect["lead_id"], 77)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmartProspectingModelTests(unittest.TestCase):
     def test_prospect_search_defaults_to_all_four_segments(self):
@@ -482,3 +479,26 @@ class ProspectApprovalConversionRegressionTests(unittest.TestCase):
     def test_provider_is_returned_for_ui_diagnostics(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('"ai_provider": ai_provider', source)
+
+
+class SalesAgentEmailEligibilityTests(unittest.TestCase):
+    def test_lead_update_accepts_valid_email_and_rejects_invalid_email(self):
+        from sales_agent import LeadUpdate
+        self.assertEqual(LeadUpdate(email="Contact@example.org").email, "Contact@example.org")
+        with self.assertRaises(ValidationError):
+            LeadUpdate(email="not-an-email")
+
+    def test_opt_in_requires_email_and_respects_do_not_contact(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('if effective_consent == "opted_in" and not effective_email:', source)
+        self.assertIn('if effective_consent == "opted_in" and effective_do_not_contact:', source)
+
+    def test_campaign_delivery_filters_missing_email_before_reserving(self):
+        source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
+        self.assertIn('"email IS NOT NULL"', source)
+        self.assertIn('BTRIM(email) <>', source)
+        self.assertIn("BTRIM(l.email) <> ''", source)
+
+
+if __name__ == "__main__":
+    unittest.main()
