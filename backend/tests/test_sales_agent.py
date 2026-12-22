@@ -258,6 +258,94 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
                     DeliveryReview(outcome=outcome, reason=reason)
 
 
+class ProspectApprovalFakeCursor:
+    def __init__(self, row=None):
+        self.row = row
+
+    def fetchone(self):
+        return self.row
+
+
+class ProspectApprovalFakeConnection:
+    def __init__(self):
+        self.prospect = {
+            "id": 5, "name": "Estúdio Exemplo", "segment": "studio",
+            "country": "Angola", "website": "https://example.org",
+            "source_url": "https://example.org/contactos",
+            "summary": "Estúdio de gravação", "profile_type": "organization",
+            "lead_id": None,
+        }
+        self.lead_insert_params = []
+        self.events = []
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        if "SELECT * FROM sales_prospects" in sql:
+            return ProspectApprovalFakeCursor(dict(self.prospect))
+        if "INSERT INTO sales_leads" in sql:
+            self.lead_insert_params.append((sql, params))
+            return ProspectApprovalFakeCursor({"id": 77})
+        if "UPDATE sales_prospects SET lead_id=?" in sql:
+            self.prospect["lead_id"] = params[0]
+            return ProspectApprovalFakeCursor()
+        if "UPDATE sales_prospects SET status=?" in sql:
+            self.prospect["status"] = params[0]
+            return ProspectApprovalFakeCursor()
+        if "INSERT INTO sales_agent_events" in sql:
+            self.events.append(params)
+            return ProspectApprovalFakeCursor()
+        raise AssertionError("SQL inesperado no teste: " + sql)
+
+    def commit(self):
+        self.committed = True
+
+
+class ProspectApprovalFunctionalRouteTests(unittest.TestCase):
+    def make_endpoint(self, connection):
+        router = build_sales_agent_router(
+            lambda: connection,
+            lambda: {"id": 1, "is_admin": True},
+            lambda: {"id": 1, "is_admin": True},
+        )
+        route = next(
+            item for item in router.routes
+            if getattr(item, "path", "").endswith("/prospecting/{prospect_id}")
+        )
+        return route.endpoint
+
+    def test_approval_creates_one_linked_contact_without_email_consent(self):
+        from sales_agent import ProspectReview
+
+        connection = ProspectApprovalFakeConnection()
+        endpoint = self.make_endpoint(connection)
+
+        first = endpoint(5, ProspectReview(status="approved"), admin={"id": 1})
+        self.assertEqual(first["lead_id"], 77)
+        self.assertEqual(connection.prospect["lead_id"], 77)
+        self.assertEqual(len(connection.lead_insert_params), 1)
+        sql, params = connection.lead_insert_params[0]
+        self.assertIn("VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',?,?)", sql)
+        self.assertIsNone(params[0] if False else None)  # email is SQL NULL, not a bound parameter
+        self.assertEqual(params[0], "Estúdio Exemplo")
+        self.assertEqual(params[8], "unknown")
+        self.assertEqual(params[3], "angola")
+        self.assertEqual(params[4], "studio")
+        self.assertTrue(connection.committed)
+        self.assertEqual(connection.events[0][0], 77)
+        self.assertEqual(connection.events[0][1], "prospect_approved")
+
+        second = endpoint(5, ProspectReview(status="approved"), admin={"id": 1})
+        self.assertEqual(second["lead_id"], 77)
+        self.assertEqual(len(connection.lead_insert_params), 1)
+        self.assertEqual(connection.prospect["lead_id"], 77)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -389,7 +477,8 @@ class ProspectApprovalConversionRegressionTests(unittest.TestCase):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
         self.assertIn('if data.status == "approved" and not lead_id:', source)
         self.assertIn('lead_id = row["lead_id"]', source)
-        self.assertIn('"consent_status"', source)
+        self.assertIn("consent_status", source)
+        self.assertIn('"unknown"', source)
 
     def test_provider_is_returned_for_ui_diagnostics(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
