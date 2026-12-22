@@ -73,17 +73,18 @@ def _sync_approved_prospects(connection):
         notes = "Oportunidade aprovada pela prospecção IA. " + (row["summary"] or "")
         if row["source_url"]:
             notes += " Fonte: " + row["source_url"]
-        lead = connection.execute("""
+        lead_cursor = connection.execute("""
             INSERT INTO sales_leads
             (name,email,company,country,market,segment,source,website,notes,consent_status,status,created_at,updated_at)
             VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',NOW(),NOW())
-            RETURNING id
         """, (
             row["name"], row["name"] if row["profile_type"] == "organization" else "",
             row["country"], market, lead_segment, "ai_prospecting",
             row["website"], notes[:3000], "unknown"
-        )).fetchone()
-        lead_id = lead["id"]
+        ))
+        lead_id = lead_cursor.lastrowid
+        if lead_id is None:
+            raise RuntimeError("A base de dados não devolveu o ID do contacto CRM criado.")
         connection.execute(
             "UPDATE sales_prospects SET lead_id=?,updated_at=NOW() WHERE id=? AND lead_id IS NULL",
             (lead_id, row["id"])
@@ -1032,17 +1033,18 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 notes = "Oportunidade aprovada pela prospecção IA. " + (row["summary"] or "")
                 if row["source_url"]:
                     notes += " Fonte: " + row["source_url"]
-                lead = connection.execute("""
+                lead_cursor = connection.execute("""
                     INSERT INTO sales_leads
                     (name,email,company,country,market,segment,source,website,notes,consent_status,status,created_at,updated_at)
                     VALUES (?,NULL,?,?,?,?,?,?,?,?, 'new',?,?)
-                    RETURNING id
                 """, (
                     row["name"], row["name"] if row["profile_type"] == "organization" else "",
                     row["country"], market, lead_segment, "ai_prospecting",
                     row["website"], notes[:3000], "unknown", now, now
-                )).fetchone()
-                lead_id = lead["id"]
+                ))
+                lead_id = lead_cursor.lastrowid
+                if lead_id is None:
+                    raise RuntimeError("A base de dados não devolveu o ID do contacto CRM criado.")
                 connection.execute(
                     "UPDATE sales_prospects SET lead_id=? WHERE id=?",
                     (lead_id, prospect_id)
