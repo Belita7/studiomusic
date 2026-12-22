@@ -624,10 +624,13 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 raise HTTPException(status_code=400, detail="Este contacto ainda não tem um website público para pesquisar.")
             contacts = discover_public_contacts(website)
             if not contacts:
-                connection.execute(
-                    "UPDATE sales_leads SET contact_checked_at=NOW(), updated_at=NOW() WHERE id=?",
-                    (lead_id,)
-                )
+                if lead["email"] and not _clean_existing_public_email(lead["email"]):
+                    connection.execute("UPDATE sales_leads SET email=NULL,contact_checked_at=NOW(),updated_at=NOW() WHERE id=?", (lead_id,))
+                else:
+                    connection.execute(
+                        "UPDATE sales_leads SET contact_checked_at=NOW(), updated_at=NOW() WHERE id=?",
+                        (lead_id,)
+                    )
                 connection.execute(
                     "INSERT INTO sales_agent_events (lead_id,event_type,details) VALUES (?,?,?)",
                     (lead_id, "contact_enrichment_empty", "Pesquisa no website público sem contactos verificáveis.")
