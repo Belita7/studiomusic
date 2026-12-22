@@ -567,7 +567,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.post("/leads/{lead_id}/enrich")
     def enrich_lead_contacts(lead_id: int, admin=Depends(admin_user)):
-        from .sales_contact_enrichment import discover_public_contacts
+        from sales_contact_enrichment import discover_public_contacts
         with get_connection() as connection:
             lead = connection.execute(
                 "SELECT id, name, website FROM sales_leads WHERE id=?",
