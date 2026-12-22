@@ -424,9 +424,9 @@ async function loginUser(event) {
         // opcional de publicação enviado pelo Africa Music.
         const destination = safeNext === "artist-dashboard.html"
             ? "artist-dashboard.html"
-            : (safeNext === "planos.html"
-                ? "planos.html"
-                : (isAdministrator(user) ? ADMIN_PAGE : USER_PAGE));
+            : (isAdministrator(user)
+                ? ADMIN_PAGE
+                : (safeNext === "planos.html" ? "planos.html" : USER_PAGE));
 
         // ====================================================
         // MENSAGEM DE SUCESSO
