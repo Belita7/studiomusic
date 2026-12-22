@@ -59,6 +59,12 @@ function renderCampaigns(items){$("campaignsTable").innerHTML=items.length?items
 }
 $("leadForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/leads",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Contacto guardado.");load()}catch(e){toast(e.message)}};
 $("campaignForm").onsubmit=async ev=>{ev.preventDefault();const data=Object.fromEntries(new FormData(ev.currentTarget));try{await api("/api/admin/sales-agent/campaigns",{method:"POST",body:JSON.stringify(data)});ev.currentTarget.reset();toast("Campanha guardada como rascunho.");load()}catch(e){toast(e.message)}};
+$("clearEventsBtn").onclick=async()=>{
+ if(!confirm("Eliminar todo o histórico da actividade do AI Sales Agent? Esta acção é permanente. Contactos, oportunidades, campanhas e auditoria de entregas serão preservados."))return;
+ const button=$("clearEventsBtn");button.disabled=true;
+ try{const result=await api("/api/admin/sales-agent/events",{method:"DELETE"});$("events").innerHTML="<p class='muted'>Ainda não existem actividades.</p>";toast("Histórico eliminado: "+Number(result.deleted||0)+" registos.");}
+ catch(e){toast(e.message)}finally{button.disabled=false}
+};
 $("deliveryFilter").onchange=()=>loadDeliveries().catch(e=>toast(e.message));
 $("refreshBtn").onclick=()=>load().catch(e=>toast(e.message));$("leadSearch").oninput=()=>load().catch(e=>toast(e.message));
 load().catch(e=>{toast(e.message);if(/autenticação|token|credenciais/i.test(e.message))location.replace("admin.html")});
