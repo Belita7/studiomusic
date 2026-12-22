@@ -261,6 +261,7 @@ class SalesAgentDeliveryRouteTests(unittest.TestCase):
 class ProspectApprovalFakeCursor:
     def __init__(self, row=None):
         self.row = row
+        self.lastrowid = row.get("id") if isinstance(row, dict) else None
 
     def fetchone(self):
         return self.row
