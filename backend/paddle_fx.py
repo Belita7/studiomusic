@@ -97,18 +97,24 @@ def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
     observed_date = today or observed_at.date()
     # If the BNA omits its publication date, explicitly date the quote by
     # the local Angola observation date; never present it as a BNA date.
-    if not re.search(r"\bVenda\b|\bSell\b", page_text, re.I):
-        raise ValueError("A página do BNA não identifica a coluna de venda da moeda.")
+    has_sell_column = bool(re.search(r"\bVenda\b|\bSell\b", page_text, re.I))
+    has_exchange_rate_section = bool(re.search(r"Taxa\s+de\s+C[aâ]mbio", page_text, re.I))
+    if not has_sell_column and not has_exchange_rate_section:
+        raise ValueError("A página do BNA não identifica a secção oficial de taxa de câmbio.")
 
     rows = [row for row in parser.rows if re.search(r"\bUSD\b|\bD[oó]lar\b|\bUS\s*Dollar\b", row, re.I)]
     candidates = []
     for row in rows:
-        # Require at least buy and sell values; select the last (sell) value.
         values = _decimal_candidates(row)
-        if len(values) >= 2:
-            candidates.append(values[-1])
+        if has_sell_column:
+            # If BNA provides buy/sell columns, use the selling value.
+            if len(values) >= 2:
+                candidates.append(values[-1])
+        elif len(values) == 1:
+            # The current BNA public table exposes one USD reference rate.
+            candidates.append(values[0])
     if len(candidates) != 1:
-        raise ValueError("Não foi possível identificar inequivocamente a taxa de venda USD/AOA no BNA.")
+        raise ValueError("Não foi possível identificar inequivocamente a taxa de referência USD/AOA no BNA.")
     rate = candidates[0].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     return {"currency": "USD", "rate_aoa": rate, "rate_date": observed_date.isoformat(),
             "source_published_date": page_date.isoformat() if page_date else None,
