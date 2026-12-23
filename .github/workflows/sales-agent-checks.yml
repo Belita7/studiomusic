@@ -42,7 +42,7 @@ jobs:
       - name: Check Python syntax
         run: python -m py_compile backend/main.py backend/cors_config.py backend/payment_currency.py backend/sales_agent.py backend/sales_contact_enrichment.py
       - name: Install test dependencies
-        run: pip install fastapi==0.141.1 pydantic==2.13.5
+        run: pip install fastapi==0.141.1 pydantic==2.13.5 psycopg2-binary
       - name: Run CORS configuration tests
         run: python -m unittest discover -s backend/tests -p 'test_cors_config.py' -v
       - name: Run payment currency regression tests
