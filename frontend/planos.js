@@ -10,6 +10,7 @@ const MY_SUB_ENDPOINT = `${API_BASE_URL}/api/subscriptions/me`;
 const PAYMENTS_ENDPOINT = `${API_BASE_URL}/api/payments`;
 const PAYMENT_OPTIONS_ENDPOINT = `${API_BASE_URL}/api/payments/p2p/options`;
 let configuredPaymentMethods = [];
+let allConfiguredPaymentMethods = [];
 
 const plansGrid = document.getElementById("plansGrid");
 const subStatusText = document.getElementById("subStatusText");
@@ -208,7 +209,8 @@ async function initPage() {
             }
 
             const methodsData = await methodsRes.json();
-            configuredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
+             allConfiguredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
+            configuredPaymentMethods = [...allConfiguredPaymentMethods];
 
             if (paymentMethodSelect) {
                 paymentMethodSelect.innerHTML = configuredPaymentMethods.length
@@ -226,6 +228,7 @@ async function initPage() {
         } catch (methodsError) {
             console.warn("Não foi possível obter métodos P2P.", methodsError);
             configuredPaymentMethods = [];
+            allConfiguredPaymentMethods = [];
             if (paymentMethodSelect) {
                 paymentMethodSelect.innerHTML = '<option value="">Métodos de pagamento indisponíveis</option>';
             }
@@ -299,7 +302,25 @@ function renderPlans(plans) {
             }
 
             selectedPlanId = button.dataset.id;
-            const currency = button.dataset.currency || "AOA";
+            const currency = String(button.dataset.currency || "AOA").toUpperCase();
+
+            // Mostrar apenas métodos aceites para a moeda deste plano.
+            configuredPaymentMethods = allConfiguredPaymentMethods.filter(method => {
+                if (currency === "USD") return method.id === "unifi_transfer";
+                if (currency === "AOA") return ["unifi_transfer", "bank_transfer", "multicaixa_express", "usdc"].includes(method.id);
+                return String(method.currency || "").toUpperCase() === currency;
+            });
+
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = configuredPaymentMethods.length
+                    ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
+                        `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
+                    ).join("")
+                    : '<option value="">Nenhum método compatível com esta moeda</option>';
+                renderPaymentMethodHelp();
+            }
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
+
             modalPlanName.textContent = `Plano: ${button.dataset.name} (${price.toLocaleString("pt-PT")} ${currency})`;
             paymentModal.style.display = "flex";
         });
