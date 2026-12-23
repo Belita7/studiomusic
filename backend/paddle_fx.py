@@ -13,6 +13,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from html.parser import HTMLParser
 from typing import Optional
 from zoneinfo import ZoneInfo
+from urllib.parse import urljoin
 
 import requests
 
@@ -172,29 +173,36 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
 
 
 def fetch_standard_bank_usd_rate(session=requests) -> dict:
-    response = session.get(
+    page = session.get(
         STANDARD_BANK_URL,
         headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
         timeout=(8, 20),
     )
+    page.raise_for_status()
+    match = re.search(r'data-int=["\\']([^"\\']+\\.json)["\\']', page.text, re.I)
+    if not match:
+        raise ValueError("A página do Standard Bank não publicou o endereço do ficheiro de taxas.")
+    data_url = urljoin(STANDARD_BANK_URL, match.group(1))
+    response = session.get(
+        data_url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        timeout=(8, 20),
+    )
     response.raise_for_status()
-    if "text/html" not in response.headers.get("Content-Type", "").lower():
-        raise ValueError("O endereço do Standard Bank não devolveu HTML.")
-    try:
-        return parse_standard_bank_usd_rate(response.text)
-    except ValueError as exc:
-        scripts = re.findall(r"<script[^>]+src=['\"]([^'\"]+)", response.text, re.I)
-        title = re.search(r'<title[^>]*>(.*?)</title>', response.text, re.I | re.S)
-        markers = {}
-        lowered = response.text.lower()
-        for marker in ("usd", "forex", "exchange", "currency", "rate", "api"):
-            index = lowered.find(marker)
-            markers[marker] = response.text[max(0, index - 100):index + 220] if index >= 0 else None
-        raise ValueError(
-            f"{exc} Diagnóstico HTML: bytes={len(response.text)}, "
-            f"title={(title.group(1).strip() if title else None)!r}, "
-            f"scripts={scripts[:12]!r}, markers={markers!r}"
-        ) from exc
+    payload = response.json()
+    if isinstance(payload, dict):
+        keys = list(payload.keys())
+        sample = payload
+    elif isinstance(payload, list):
+        keys = ["<list>"]
+        sample = payload[:2]
+    else:
+        keys = [type(payload).__name__]
+        sample = str(payload)[:500]
+    raise ValueError(
+        f"Diagnóstico JSON Standard Bank: url={data_url!r}, keys={keys!r}, "
+        f"sample={str(sample)[:1800]!r}"
+    )
 
 
 def ensure_paddle_fx_schema(get_connection):
