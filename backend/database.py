@@ -2202,6 +2202,11 @@ def migrate_international_billing():
             ON paddle_webhook_events(processing_status)
         """)
 
+        cursor.execute("""
+            ALTER TABLE paddle_webhook_events
+            ADD COLUMN IF NOT EXISTS attempt_count INTEGER NOT NULL DEFAULT 0
+        """)
+
         # --------------------------------------------
         # PREÇOS DEFINIDOS PARA OS PLANOS
         # --------------------------------------------
