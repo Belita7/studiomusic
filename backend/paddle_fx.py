@@ -183,7 +183,7 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
     try:
         return parse_standard_bank_usd_rate(response.text)
     except ValueError as exc:
-        scripts = re.findall(r'<script[^>]+src=["\\']([^"\\']+)', response.text, re.I)
+        scripts = re.findall(r"<script[^>]+src=['\"]([^'\"]+)", response.text, re.I)
         title = re.search(r'<title[^>]*>(.*?)</title>', response.text, re.I | re.S)
         markers = {}
         lowered = response.text.lower()
