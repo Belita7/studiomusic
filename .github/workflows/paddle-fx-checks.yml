@@ -22,3 +22,6 @@ jobs:
         env:
           PYTHONPATH: backend
         run: python -m unittest discover -s backend/tests -p 'test_paddle_fx.py' -v
+      - name: Validate the live official BNA page (read-only)
+        working-directory: backend
+        run: python paddle_fx.py --check-bna
