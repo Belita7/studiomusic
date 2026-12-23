@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from html.parser import HTMLParser
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -92,11 +93,10 @@ def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
     parser.feed(html)
     page_text = " ".join(parser.parts)
     page_date = _parse_date(page_text)
-    today = today or datetime.now(timezone.utc).date()
-    if page_date is None:
-        raise ValueError("A página oficial do BNA não apresentou uma data identificável.")
-    if page_date > today or (today - page_date).days > MAX_RATE_AGE_DAYS:
-        raise ValueError("A taxa publicada pelo BNA está desactualizada ou tem data inválida.")
+    observed_at = datetime.now(ZoneInfo("Africa/Luanda"))
+    observed_date = today or observed_at.date()
+    # If the BNA omits its publication date, explicitly date the quote by
+    # the local Angola observation date; never present it as a BNA date.
     if not re.search(r"\bVenda\b|\bSell\b", page_text, re.I):
         raise ValueError("A página do BNA não identifica a coluna de venda da moeda.")
 
@@ -110,7 +110,10 @@ def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
     if len(candidates) != 1:
         raise ValueError("Não foi possível identificar inequivocamente a taxa de venda USD/AOA no BNA.")
     rate = candidates[0].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-    return {"currency": "USD", "rate_aoa": rate, "rate_date": page_date.isoformat(), "source_url": BNA_URL}
+    return {"currency": "USD", "rate_aoa": rate, "rate_date": observed_date.isoformat(),
+            "source_published_date": page_date.isoformat() if page_date else None,
+            "observed_at": observed_at.isoformat(), "date_basis": "observed_in_angola",
+            "source_url": BNA_URL}
 
 
 def fetch_bna_usd_rate(session=requests) -> dict:
@@ -133,9 +136,13 @@ def ensure_paddle_fx_schema(get_connection):
                 currency TEXT NOT NULL CHECK (currency = 'USD'),
                 rate_aoa NUMERIC(12,3) NOT NULL CHECK (rate_aoa > 0),
                 source_url TEXT NOT NULL,
-                fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                observed_at TIMESTAMPTZ,
+                source_published_date DATE
             )
         """)
+        connection.execute("ALTER TABLE paddle_fx_rates ADD COLUMN IF NOT EXISTS observed_at TIMESTAMPTZ")
+        connection.execute("ALTER TABLE paddle_fx_rates ADD COLUMN IF NOT EXISTS source_published_date DATE")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paddle_renewal_quotes (
                 id BIGSERIAL PRIMARY KEY,
@@ -164,13 +171,16 @@ def ensure_paddle_fx_schema(get_connection):
 def save_bna_rate(get_connection, quote: dict) -> None:
     with get_connection() as connection:
         connection.execute("""
-            INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url)
-            VALUES (?, 'USD', ?, ?)
+            INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url, observed_at, source_published_date)
+            VALUES (?, 'USD', ?, ?, ?, ?)
             ON CONFLICT (rate_date) DO UPDATE
             SET rate_aoa = EXCLUDED.rate_aoa,
                 source_url = EXCLUDED.source_url,
+                observed_at = EXCLUDED.observed_at,
+                source_published_date = EXCLUDED.source_published_date,
                 fetched_at = NOW()
-        """, (quote["rate_date"], str(quote["rate_aoa"]), quote["source_url"]))
+        """, (quote["rate_date"], str(quote["rate_aoa"]), quote["source_url"],
+              quote.get("observed_at"), quote.get("source_published_date")))
 
 
 def amount_usd_for_plan(amount_aoa: Decimal, rate_aoa: Decimal) -> Decimal:
@@ -365,6 +375,9 @@ if __name__ == "__main__":
             "currency": quote["currency"],
             "rate_aoa": str(quote["rate_aoa"]),
             "rate_date": quote["rate_date"],
+            "source_published_date": quote.get("source_published_date"),
+            "observed_at": quote.get("observed_at"),
+            "date_basis": quote.get("date_basis"),
             "mode": "read-only",
         }, ensure_ascii=False))
     else:
