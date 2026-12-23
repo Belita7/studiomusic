@@ -10,6 +10,7 @@ const MY_SUB_ENDPOINT = `${API_BASE_URL}/api/subscriptions/me`;
 const PAYMENTS_ENDPOINT = `${API_BASE_URL}/api/payments`;
 const PAYMENT_OPTIONS_ENDPOINT = `${API_BASE_URL}/api/payments/p2p/options`;
 let configuredPaymentMethods = [];
+let allConfiguredPaymentMethods = [];
 
 const plansGrid = document.getElementById("plansGrid");
 const subStatusText = document.getElementById("subStatusText");
@@ -148,6 +149,7 @@ if (hamburgerBtn && navMenu) {
 }
 
 if (logoutButton) {
+    logoutButton.hidden = !getToken();
     logoutButton.addEventListener("click", () => {
         ["access_token", "accessToken", "token", "auth_token", "authToken", "jwt", "jwt_token", "user"].forEach(key => { localStorage.removeItem(key); sessionStorage.removeItem(key); });
         window.location.href = "login.html";
@@ -165,36 +167,75 @@ if (closeModal) {
 // CARREGAR DADOS E PLANOS
 // ============================================================
 async function initPage() {
-    await loadUsdAoaRate();
+    // A taxa cambial é apenas informativa: consultar em paralelo e
+    // nunca atrasar a apresentação dos planos se o serviço externo demorar.
+    loadUsdAoaRate().then(renderExchangeRateInfo);
     renderExchangeRateInfo();
+
     const token = getToken();
-    if (!token) {
-        window.location.href = "login.html";
-        return;
+    if (logoutButton) logoutButton.hidden = !token;
+    if (subStatusText) {
+        subStatusText.textContent = token
+            ? "A consultar a tua subscrição..."
+            : "Consulta os planos livremente. Inicia sessão apenas quando quiseres subscrever.";
     }
 
     try {
-        // Carregar métodos P2P configurados no servidor.
-        try {
-            const methodsRes = await fetch(PAYMENT_OPTIONS_ENDPOINT, { headers: { "Authorization": `Bearer ${token}` } });
-            if (methodsRes.ok) {
-                const methodsData = await methodsRes.json();
-                configuredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
-                if (paymentMethodSelect) {
-                    paymentMethodSelect.innerHTML = configuredPaymentMethods.length
-                        ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
-                            `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
-                        ).join("")
-                        : '<option value="">Nenhum método P2P configurado</option>';
-                    if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
-                    renderPaymentMethodHelp();
-                }
-            }
-        } catch (methodsError) {
-            console.warn("Não foi possível obter métodos P2P; mantém-se o fluxo legado.", methodsError);
+        // Os planos são públicos: nunca exigir autenticação para os consultar.
+        const plansRes = await fetch(PLANS_ENDPOINT);
+        if (!plansRes.ok) throw new Error(`Falha ao carregar planos (HTTP ${plansRes.status}).`);
+        const plansData = await plansRes.json();
+        if (!plansData.success || !Array.isArray(plansData.plans)) {
+            throw new Error("A resposta dos planos é inválida.");
+        }
+        renderPlans(plansData.plans);
+
+        // Dados pessoais e métodos de pagamento só são consultados após login.
+        if (!token) return;
+
+        // Nunca permitir o envio com opções estáticas ou desactualizadas do HTML.
+        configuredPaymentMethods = [];
+        if (confirmPaymentBtn) confirmPaymentBtn.disabled = true;
+        if (paymentMethodSelect) {
+            paymentMethodSelect.innerHTML = '<option value="">A carregar métodos de pagamento...</option>';
         }
 
-        // 1. Carregar subscrição atual
+        try {
+            const methodsRes = await fetch(PAYMENT_OPTIONS_ENDPOINT, {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (!methodsRes.ok) {
+                throw new Error(`Não foi possível carregar métodos de pagamento (HTTP ${methodsRes.status}).`);
+            }
+
+            const methodsData = await methodsRes.json();
+             allConfiguredPaymentMethods = Array.isArray(methodsData.methods) ? methodsData.methods : [];
+            configuredPaymentMethods = [...allConfiguredPaymentMethods];
+
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = configuredPaymentMethods.length
+                    ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
+                        `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
+                    ).join("")
+                    : '<option value="">Nenhum método P2P disponível</option>';
+                renderPaymentMethodHelp();
+            }
+
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
+            if (!configuredPaymentMethods.length) {
+                showMessage("Não há métodos de pagamento disponíveis neste momento.", "info");
+            }
+        } catch (methodsError) {
+            console.warn("Não foi possível obter métodos P2P.", methodsError);
+            configuredPaymentMethods = [];
+            allConfiguredPaymentMethods = [];
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = '<option value="">Métodos de pagamento indisponíveis</option>';
+            }
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = true;
+            showMessage("Não foi possível carregar os métodos de pagamento. Tenta novamente mais tarde.", "error");
+        }
+
         const subRes = await fetch(MY_SUB_ENDPOINT, {
             headers: { "Authorization": `Bearer ${token}` }
         });
@@ -208,16 +249,6 @@ async function initPage() {
             const defaultPlan = subData.default_plan ? subData.default_plan.name : "Gratuito";
             subStatusText.textContent = `Estás atualmente no plano ${defaultPlan}.`;
         }
-
-        // 2. Carregar lista de planos
-        const plansRes = await fetch(PLANS_ENDPOINT);
-        if (!plansRes.ok) throw new Error(`Falha ao carregar planos (HTTP ${plansRes.status}).`);
-        const plansData = await plansRes.json();
-
-        if (plansData.success && plansData.plans) {
-            renderPlans(plansData.plans);
-        }
-
     } catch (error) {
         console.error("Erro ao carregar dados:", error);
         showMessage("Não foi possível carregar os planos.");
@@ -246,7 +277,7 @@ function renderPlans(plans) {
                     <li><span class="material-icons">check_circle</span> Inclui ${plan.monthly_song_limit} músicas por período de 30 dias</li>
                 </ul>
             </div>
-            <button class="btn-submit select-plan-btn" data-id="${Number(plan.id)}" data-name="${escapeHTML(plan.name)}" data-price="${Number(plan.price)}">
+            <button class="btn-submit select-plan-btn" data-id="${Number(plan.id)}" data-name="${escapeHTML(plan.name)}" data-price="${Number(plan.price)}" data-currency="${escapeHTML(plan.currency || "AOA")}">
                 ${isFree ? 'Plano Atual / Gratuito' : 'Submeter Subscrição'}
             </button>
         `;
@@ -264,8 +295,36 @@ function renderPlans(plans) {
                 return;
             }
 
+            if (!getToken()) {
+                showMessage("Cria uma conta ou inicia sessão para continuar com a subscrição.", "info");
+                window.location.href = "login.html?next=" + encodeURIComponent("planos.html");
+                return;
+            }
+
             selectedPlanId = button.dataset.id;
-            modalPlanName.textContent = `Plano: ${button.dataset.name} (${price.toLocaleString()} AOA)`;
+            const currency = String(button.dataset.currency || "AOA").toUpperCase();
+
+            // Mostrar apenas métodos aceites para a moeda deste plano.
+            configuredPaymentMethods = allConfiguredPaymentMethods.filter(method => {
+                if (currency === "USD") return method.id === "unifi_transfer";
+                if (currency === "AOA") {
+                    if (method.id === "unifi_transfer") return Number(method.aoa_per_usd) > 0;
+                    return ["bank_transfer", "multicaixa_express", "usdc"].includes(method.id);
+                }
+                return String(method.currency || "").toUpperCase() === currency;
+            });
+
+            if (paymentMethodSelect) {
+                paymentMethodSelect.innerHTML = configuredPaymentMethods.length
+                    ? '<option value="">Seleccione um método de pagamento</option>' + configuredPaymentMethods.map(method =>
+                        `<option value="${escapeHTML(method.id)}">${escapeHTML(method.label)}</option>`
+                    ).join("")
+                    : '<option value="">Nenhum método compatível com esta moeda</option>';
+                renderPaymentMethodHelp();
+            }
+            if (confirmPaymentBtn) confirmPaymentBtn.disabled = configuredPaymentMethods.length === 0;
+
+            modalPlanName.textContent = `Plano: ${button.dataset.name} (${price.toLocaleString("pt-PT")} ${currency})`;
             paymentModal.style.display = "flex";
         });
     });
@@ -311,7 +370,7 @@ if (confirmPaymentBtn) {
                 paymentInfo += ` Envia ${data.crypto_amount} USDC na rede ${data.network} para a carteira ${data.wallet_address}.`;
             }
             if (data.transfer_amount_usd) {
-                paymentInfo += ` Envia ${data.transfer_amount_usd} USD através da UniFi. Taxa usada: ${data.aoa_per_usd} AOA/USD.`;
+                paymentInfo += ` Envia ${data.transfer_amount_usd} USD através da UniFi.${data.aoa_per_usd ? ` Taxa usada: ${data.aoa_per_usd} AOA/USD.` : ""}`;
             }
             paymentInfo += " A subscrição só será activada depois da confirmação do recebimento.";
             showMessage(paymentInfo, "success");
@@ -322,7 +381,7 @@ if (confirmPaymentBtn) {
         } catch (error) {
             showMessage(error.message, "error");
         } finally {
-            confirmPaymentBtn.disabled = false;
+            confirmPaymentBtn.disabled = !getToken() || configuredPaymentMethods.length === 0;
             confirmPaymentBtn.textContent = "Submeter Pedido de Pagamento";
         }
     });

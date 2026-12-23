@@ -9,7 +9,7 @@
 
 // Preservar o percurso de entrada (StudioMusic ou Africa Music).
 const registrationParams = new URLSearchParams(window.location.search);
-const registrationNext = ["artist-dashboard.html", "studio-generator"].includes(registrationParams.get("next"))
+const registrationNext = ["artist-dashboard.html", "studio-generator", "planos.html"].includes(registrationParams.get("next"))
     ? registrationParams.get("next")
     : null;
 const registrationLoginLink = document.querySelector(".login-link a");

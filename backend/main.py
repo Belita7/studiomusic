@@ -20,6 +20,7 @@
 
 from fastapi import (
     FastAPI,
+    BackgroundTasks,
     HTTPException,
     Depends,
     Header,
@@ -122,6 +123,7 @@ from database import (
     get_all_payments,
     update_payment_status,
     confirm_payment_and_activate_subscription,
+    record_paddle_renewal,
     activate_payment_credits,
     consume_user_credit,
     restore_user_credit,
@@ -151,6 +153,7 @@ from database import (
 )
 
 from sales_agent import init_sales_agent_schema, build_sales_agent_router
+from paddle_webhooks import PaddleWebhookError, parse_paddle_event, verify_paddle_signature
 # ============================================================
 #2.CONFIGURAÇÃO
 # ============================================================
@@ -472,36 +475,14 @@ app.mount("/avatars",
 # CORS — CONFIGURAÇÃO
 # ============================================================
 
-# Lê as origens permitidas no Render/.env e normaliza os valores.
-CORS_ALLOWED_ORIGINS = [
-    origin.strip().rstrip("/")
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
+# Política CORS centralizada e testável sem importar toda a aplicação.
+from cors_config import FRONTEND_ORIGIN, build_cors_allowed_origins
 
-# Frontend oficial do StudioMusic.AI no Cloudflare Pages.
-FRONTEND_ORIGIN = "https://studiomusic-r63.pages.dev"
-if FRONTEND_ORIGIN not in CORS_ALLOWED_ORIGINS:
-    CORS_ALLOWED_ORIGINS.append(FRONTEND_ORIGIN)
-
-# Remove duplicados sem alterar a ordem.
-CORS_ALLOWED_ORIGINS = list(dict.fromkeys(CORS_ALLOWED_ORIGINS))
-
-if APP_ENV == "production":
-    if not CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "Configure CORS_ALLOWED_ORIGINS antes de iniciar em produção."
-        )
-
-    if "*" in CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "Não é permitido utilizar CORS '*'."
-        )
-
-    if "null" in CORS_ALLOWED_ORIGINS:
-        raise RuntimeError(
-            "A origem null não é permitida em produção."
-        )
+CORS_ALLOWED_ORIGINS = build_cors_allowed_origins(
+    app_env=APP_ENV,
+    allowed_origins=os.getenv("CORS_ALLOWED_ORIGINS", ""),
+    preview_origins=os.getenv("CORS_PREVIEW_ORIGINS", ""),
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -3845,6 +3826,30 @@ def create_paddle_checkout(
 
             cursor = connection.cursor()
 
+            # Serializar checkouts concorrentes do mesmo plano.
+            cursor.execute(
+                "SELECT id FROM plans WHERE id = ? AND is_active = 1 FOR UPDATE",
+                (plan["id"],)
+            )
+
+            pending_payment = cursor.execute("""
+                SELECT id
+                FROM payments
+                WHERE user_id = ?
+                  AND plan_id = ?
+                  AND status = 'pending'
+                ORDER BY id ASC
+                LIMIT 1
+            """, (user["id"], plan["id"])).fetchone()
+            if pending_payment:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Já existe um pagamento pendente para este plano. "
+                        "Conclua ou aguarde a análise do pedido existente antes de criar outro."
+                    )
+                )
+
             cursor.execute("""
                 INSERT INTO payments (
                     user_id,
@@ -3872,6 +3877,9 @@ def create_paddle_checkout(
             payment_id = cursor.lastrowid
 
             connection.commit()
+
+    except HTTPException:
+        raise
 
     except Exception:
 
@@ -3903,6 +3911,248 @@ def create_paddle_checkout(
             "plan_code": plan_code
         }
     }
+
+
+# ============================================================
+# PADDLE — WEBHOOKS ASSINADOS
+# ============================================================
+
+def _process_paddle_event(event: dict):
+    event_id = event["event_id"]
+    event_type = event["event_type"]
+    event_data = event["data"]
+    occurred_at = event.get("occurred_at")
+    received_at = datetime.utcnow().isoformat()
+
+    try:
+        if event_type == "transaction.completed":
+            custom_data = event_data.get("custom_data") or {}
+            local_payment_id = custom_data.get("local_payment_id")
+            transaction_id = event_data.get("id")
+            subscription_id = event_data.get("subscription_id")
+            customer_id = event_data.get("customer_id")
+
+            if (
+                not str(local_payment_id or "").isdigit()
+                or not isinstance(transaction_id, str)
+                or not transaction_id.startswith("txn_")
+                or not isinstance(subscription_id, str)
+                or not subscription_id.startswith("sub_")
+            ):
+                raise ValueError("Dados de associação do pagamento Paddle inválidos.")
+
+            payment_id = int(local_payment_id)
+            payment = get_payment_by_id(payment_id)
+            if not payment or payment.get("payment_provider") != "paddle":
+                raise ValueError("Pagamento local Paddle não encontrado.")
+
+            plan = get_plan_by_id(payment["plan_id"])
+            if not plan or not plan.get("is_active"):
+                raise ValueError("Plano associado ao pagamento indisponível.")
+
+            expected_price_id = PADDLE_PRICE_IDS.get(plan.get("code"))
+            item_price_ids = {
+                item.get("price", {}).get("id")
+                for item in (event_data.get("items") or [])
+                if isinstance(item, dict) and isinstance(item.get("price"), dict)
+            }
+            if not expected_price_id or expected_price_id not in item_price_ids:
+                raise ValueError("O preço do evento Paddle não corresponde ao plano local.")
+
+            if (
+                str(custom_data.get("user_id", "")) != str(payment.get("user_id"))
+                or str(custom_data.get("plan_code", "")) != str(plan.get("code"))
+                or event_data.get("currency_code") != "USD"
+                or payment.get("currency") != "USD"
+            ):
+                raise ValueError("Os dados do cliente, plano ou moeda não correspondem.")
+
+            totals = (event_data.get("details") or {}).get("totals") or {}
+            subtotal_minor = totals.get("subtotal")
+            expected_minor = int(Decimal(str(payment.get("amount"))) * 100)
+            if (
+                subtotal_minor is None
+                or not str(subtotal_minor).isdigit()
+                or int(subtotal_minor) != expected_minor
+            ):
+                raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
+
+            if payment.get("status") == "confirmed":
+                if payment.get("provider_transaction_id") == transaction_id:
+                    pass
+                elif event_data.get("origin") == "subscription_recurring":
+                    billing_period = event_data.get("billing_period") or {}
+                    period_starts_at = billing_period.get("starts_at") or occurred_at or received_at
+                    period_ends_at = billing_period.get("ends_at")
+                    if not period_ends_at:
+                        raise ValueError("A renovação Paddle não contém o fim do período de facturação.")
+                    record_paddle_renewal(
+                        payment_id,
+                        transaction_id,
+                        subscription_id,
+                        customer_id,
+                        Decimal(str(payment.get("amount"))),
+                        period_starts_at,
+                        period_ends_at,
+                    )
+                else:
+                    raise ValueError("O pagamento já foi confirmado por outra operação.")
+            elif payment.get("status") == "pending":
+                confirmation = confirm_payment_and_activate_subscription(
+                    payment_id,
+                    payment_provider="paddle",
+                    provider_transaction_id=transaction_id,
+                    provider_subscription_id=subscription_id,
+                    provider_customer_id=customer_id,
+                )
+                if confirmation is None:
+                    refreshed = get_payment_by_id(payment_id)
+                    if not refreshed or refreshed.get("provider_transaction_id") != transaction_id:
+                        raise RuntimeError("Não foi possível confirmar o pagamento Paddle.")
+            else:
+                raise ValueError("O estado actual do pagamento não permite confirmação.")
+
+        elif event_type in {
+            "subscription.created",
+            "subscription.updated",
+            "subscription.canceled",
+        }:
+            subscription_id = event_data.get("id")
+            paddle_status = event_data.get("status")
+            if isinstance(subscription_id, str) and subscription_id.startswith("sub_"):
+                status_map = {
+                    "active": "active",
+                    "trialing": "active",
+                    "past_due": "active",
+                    "paused": "paused",
+                    "canceled": "canceled",
+                    "deleted": "canceled",
+                }
+                local_status = status_map.get(paddle_status)
+                if local_status:
+                    current_period = event_data.get("current_billing_period") or {}
+                    scheduled_change = event_data.get("scheduled_change") or {}
+                    cancel_at_period_end = 1 if (
+                        scheduled_change.get("action") == "cancel"
+                    ) else 0
+                    with get_connection() as connection:
+                        cursor = connection.cursor()
+                        cursor.execute("""
+                            UPDATE subscriptions
+                            SET status = ?,
+                                expires_at = COALESCE(?, expires_at),
+                                next_billing_at = ?,
+                                cancel_at_period_end = ?,
+                                updated_at = ?
+                            WHERE billing_provider = 'paddle'
+                              AND provider_subscription_id = ?
+                              AND (updated_at IS NULL OR updated_at <= ?)
+                        """, (
+                            local_status,
+                            current_period.get("ends_at"),
+                            current_period.get("ends_at"),
+                            cancel_at_period_end,
+                            occurred_at or received_at,
+                            subscription_id,
+                            occurred_at or received_at,
+                        ))
+
+        # Tipos não utilizados são registados sem alterar permissões.
+        with get_connection() as connection:
+            connection.cursor().execute("""
+                UPDATE paddle_webhook_events
+                SET processing_status = 'processed',
+                    processed_at = ?,
+                    error_message = NULL
+                WHERE event_id = ?
+            """, (datetime.utcnow().isoformat(), event_id))
+
+    except Exception as exc:
+        logger.exception("Falha ao processar webhook Paddle %s (%s).", event_id, event_type)
+        with get_connection() as connection:
+            connection.cursor().execute("""
+                UPDATE paddle_webhook_events
+                SET processing_status = 'failed',
+                    error_message = ?,
+                    processed_at = ?
+                WHERE event_id = ?
+            """, (str(exc)[:1000], datetime.utcnow().isoformat(), event_id))
+
+
+@app.post("/api/webhooks/paddle")
+async def paddle_webhook(request: Request, background_tasks: BackgroundTasks):
+    if not PADDLE_WEBHOOK_SECRET:
+        logger.error("PADDLE_WEBHOOK_SECRET não configurado.")
+        raise HTTPException(status_code=503, detail="Webhook Paddle não configurado.")
+
+    raw_body = await request.body()
+    signature = request.headers.get("Paddle-Signature", "")
+    if not verify_paddle_signature(raw_body, signature, PADDLE_WEBHOOK_SECRET):
+        raise HTTPException(status_code=401, detail="Assinatura Paddle inválida.")
+
+    try:
+        event = parse_paddle_event(raw_body)
+    except PaddleWebhookError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    event_id = event["event_id"]
+    received_at = datetime.utcnow()
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute("""
+            INSERT INTO paddle_webhook_events (
+                event_id, event_type, occurred_at, processing_status,
+                payload_json, received_at
+            )
+            VALUES (?, ?, ?, 'processing', ?, ?)
+            ON CONFLICT (event_id) DO NOTHING
+        """, (
+            event_id,
+            event["event_type"],
+            event.get("occurred_at"),
+            raw_body.decode("utf-8"),
+            received_at.isoformat(),
+        ))
+
+        should_queue = cursor.rowcount == 1
+        if not should_queue:
+            existing = cursor.execute("""
+                SELECT processing_status, received_at
+                FROM paddle_webhook_events
+                WHERE event_id = ?
+                FOR UPDATE
+            """, (event_id,)).fetchone()
+            status = existing["processing_status"] if existing else None
+            if status == "processed":
+                return {"success": True, "duplicate": True}
+            if status == "processing":
+                try:
+                    previous = datetime.fromisoformat(existing["received_at"])
+                    should_queue = (received_at - previous).total_seconds() > 120
+                except (TypeError, ValueError):
+                    should_queue = False
+                if not should_queue:
+                    return {"success": True, "duplicate": True, "processing": True}
+            elif status != "processed":
+                # Reprocess events previously marked failed.
+                should_queue = True
+            if should_queue:
+                cursor.execute("""
+                    UPDATE paddle_webhook_events
+                    SET processing_status = 'processing',
+                        received_at = ?,
+                        error_message = NULL,
+                        processed_at = NULL
+                    WHERE event_id = ?
+                """, (received_at.isoformat(), event_id))
+
+    # O evento fica persistido antes da resposta. O processamento decorre
+    # em background para respeitar o limite de resposta de 5 segundos do Paddle.
+    background_tasks.add_task(_process_paddle_event, event)
+    return JSONResponse(
+        status_code=200,
+        content={"success": True, "accepted": True, "event_id": event_id}
+    )
 
 
 # ============================================================
@@ -4740,8 +4990,16 @@ def list_plans():
 @app.get("/api/payments/p2p/options")
 def p2p_payment_options(user=Depends(get_current_user)):
     methods = []
-    if P2P_UNIFI_DETAILS and P2P_USD_AOA_RATE > 0:
-        methods.append({"id": "unifi_transfer", "label": "Transferência internacional UniFi", "details": P2P_UNIFI_DETAILS, "currency": "USD", "aoa_per_usd": str(P2P_USD_AOA_RATE)})
+    if P2P_UNIFI_DETAILS:
+        unifi_method = {
+            "id": "unifi_transfer",
+            "label": "Transferência internacional UniFi",
+            "details": P2P_UNIFI_DETAILS,
+            "currency": "USD"
+        }
+        if P2P_USD_AOA_RATE > 0:
+            unifi_method["aoa_per_usd"] = str(P2P_USD_AOA_RATE)
+        methods.append(unifi_method)
     if P2P_BANK_DETAILS:
         methods.append({"id": "bank_transfer", "label": "Transferência bancária", "details": P2P_BANK_DETAILS, "currency": "AOA"})
     if P2P_MULTICAIXA_DETAILS:
@@ -4903,8 +5161,6 @@ def create_payment_request(
             detail="Método de pagamento inválido."
         )
 
-    if payment_method == "unifi_transfer" and not (P2P_UNIFI_DETAILS and P2P_USD_AOA_RATE > 0):
-        raise HTTPException(status_code=503, detail="Configure os dados UniFi e a taxa AOA/USD antes de activar este método.")
     # Mantém compatibilidade com os fluxos antigos de bank_transfer e
     # multicaixa_express; estes métodos já eram aceites pelo endpoint.
     if payment_method == "usdc" and not (P2P_USDC_WALLET_ADDRESS and P2P_USDC_NETWORK and P2P_USDC_AOA_RATE > 0):
@@ -4928,8 +5184,20 @@ def create_payment_request(
             detail="O plano gratuito não necessita de pagamento."
         )
 
-    # O preço é obtido da base de dados.
-    # Nunca aceitar o preço enviado pelo navegador.
+    # A moeda e o preço são obtidos da base de dados.
+    # Nunca aceitar o preço/moeda enviados pelo navegador.
+    plan_currency = str(plan.get("currency") or "AOA").upper()
+    from payment_currency import validate_plan_payment_currency, unifi_transfer_amount
+    try:
+        validate_plan_payment_currency(payment_method, plan_currency)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+    if payment_method == "unifi_transfer":
+        if not P2P_UNIFI_DETAILS:
+            raise HTTPException(status_code=503, detail="Configure os dados de transferência UniFi antes de activar este método.")
+        if plan_currency == "AOA" and P2P_USD_AOA_RATE <= 0:
+            raise HTTPException(status_code=503, detail="Configure a taxa AOA/USD para pagamentos UniFi de planos em AOA.")
 
     amount = float(
         plan.get("price", 0)
@@ -4987,12 +5255,16 @@ def create_payment_request(
             "network": P2P_USDC_NETWORK,
             "wallet_address": P2P_USDC_WALLET_ADDRESS
         })
-    elif payment_method == "unifi_transfer" and P2P_USD_AOA_RATE > 0:
+    elif payment_method == "unifi_transfer":
+        transfer_amount = unifi_transfer_amount(
+            amount, plan_currency, P2P_USD_AOA_RATE
+        )
         response.update({
-            "transfer_amount_usd": str((Decimal(str(amount)) / P2P_USD_AOA_RATE).quantize(Decimal("0.01"))),
-            "transfer_currency": "USD",
-            "aoa_per_usd": str(P2P_USD_AOA_RATE)
+            "transfer_amount_usd": str(transfer_amount.quantize(Decimal("0.01"))),
+            "transfer_currency": "USD"
         })
+        if plan_currency == "AOA":
+            response["aoa_per_usd"] = str(P2P_USD_AOA_RATE)
     return response
 @app.post("/api/bitpay/checkout")
 def create_bitpay_checkout(
@@ -7117,6 +7389,7 @@ app.mount(
 NOTIFICATION_RETENTION_DAYS = 30
 NOTIFICATION_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 _notification_cleanup_task = None
+_paddle_webhook_recovery_task = None
 
 
 def cleanup_old_notifications():
@@ -7142,12 +7415,58 @@ async def notification_cleanup_loop():
         await asyncio.sleep(NOTIFICATION_CLEANUP_INTERVAL_SECONDS)
 
 
+async def paddle_webhook_recovery_loop():
+    """Recover persisted webhook jobs interrupted by a process restart."""
+    while True:
+        try:
+            cutoff = (datetime.utcnow() - timedelta(minutes=2)).isoformat()
+            now_text = datetime.utcnow().isoformat()
+            pending_events = []
+            with get_connection() as connection:
+                cursor = connection.cursor()
+                rows = cursor.execute("""
+                    SELECT event_id, payload_json
+                    FROM paddle_webhook_events
+                    WHERE processing_status IN ('processing', 'failed')
+                      AND attempt_count < 5
+                      AND received_at < ?
+                    ORDER BY received_at ASC
+                    LIMIT 20
+                    FOR UPDATE SKIP LOCKED
+                """, (cutoff,)).fetchall()
+                for row in rows:
+                    cursor.execute("""
+                        UPDATE paddle_webhook_events
+                        SET processing_status = 'processing',
+                            attempt_count = attempt_count + 1,
+                            received_at = ?,
+                            processed_at = NULL,
+                            error_message = NULL
+                        WHERE event_id = ?
+                    """, (now_text, row["event_id"]))
+                    pending_events.append(row["payload_json"])
+
+            for payload in pending_events:
+                try:
+                    event = parse_paddle_event(payload.encode("utf-8"))
+                    await asyncio.to_thread(_process_paddle_event, event)
+                except Exception:
+                    logger.exception("Falha ao recuperar evento Paddle pendente.")
+
+        except Exception:
+            logger.exception("Falha no ciclo de recuperação de webhooks Paddle.")
+
+        await asyncio.sleep(60)
+
+
+
+
 # ============================================================
 # INICIALIZAÇÃO
 # ============================================================
 @app.on_event("startup")
 async def startup_event():
-    global _notification_cleanup_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task
 
     init_database()
     init_sales_agent_schema(get_connection)
@@ -7187,6 +7506,7 @@ async def startup_event():
     # Limpa já no arranque e continua a verificar uma vez por dia.
     cleanup_old_notifications()
     _notification_cleanup_task = asyncio.create_task(notification_cleanup_loop())
+    _paddle_webhook_recovery_task = asyncio.create_task(paddle_webhook_recovery_loop())
 
     print()
     print("=" * 60)
@@ -7209,7 +7529,7 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_notification_cleanup():
-    global _notification_cleanup_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task
     if _notification_cleanup_task is not None:
         _notification_cleanup_task.cancel()
         try:
@@ -7217,5 +7537,12 @@ async def shutdown_notification_cleanup():
         except asyncio.CancelledError:
             pass
         _notification_cleanup_task = None
+    if _paddle_webhook_recovery_task is not None:
+        _paddle_webhook_recovery_task.cancel()
+        try:
+            await _paddle_webhook_recovery_task
+        except asyncio.CancelledError:
+            pass
+        _paddle_webhook_recovery_task = None
 
 

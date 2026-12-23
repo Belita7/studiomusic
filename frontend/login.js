@@ -20,7 +20,7 @@ const ADMIN_PAGE = "admin.html";
 // Destino permitido para o fluxo de publicação da Africa Music.
 // Não aceitar URLs externas vindas do parâmetro next.
 const requestedNext = new URLSearchParams(window.location.search).get("next");
-const allowedNext = new Set(["artist-dashboard.html", "studio-generator"]);
+const allowedNext = new Set(["artist-dashboard.html", "studio-generator", "planos.html"]);
 const safeNext = allowedNext.has(requestedNext) ? requestedNext : null;
 
 // Preservar o percurso de origem ao oferecer criação de conta.
@@ -424,7 +424,9 @@ async function loginUser(event) {
         // opcional de publicação enviado pelo Africa Music.
         const destination = safeNext === "artist-dashboard.html"
             ? "artist-dashboard.html"
-            : (isAdministrator(user) ? ADMIN_PAGE : USER_PAGE);
+            : (isAdministrator(user)
+                ? ADMIN_PAGE
+                : (safeNext === "planos.html" ? "planos.html" : USER_PAGE));
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -433,7 +435,7 @@ async function loginUser(event) {
         if (safeNext) {
 
             showMessage(
-                "Sessão iniciada! A abrir a área de publicação...",
+                safeNext === "planos.html" ? "Sessão iniciada! A regressar aos planos..." : "Sessão iniciada! A abrir a área de publicação...",
                 "success"
             );
 

@@ -22,6 +22,7 @@ import re
 import secrets
 from pathlib import Path
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 import psycopg2
@@ -2202,6 +2203,11 @@ def migrate_international_billing():
             ON paddle_webhook_events(processing_status)
         """)
 
+        cursor.execute("""
+            ALTER TABLE paddle_webhook_events
+            ADD COLUMN IF NOT EXISTS attempt_count INTEGER NOT NULL DEFAULT 0
+        """)
+
         # --------------------------------------------
         # PREÇOS DEFINIDOS PARA OS PLANOS
         # --------------------------------------------
@@ -2645,10 +2651,28 @@ def create_payment(
             FROM plans
             WHERE id = ?
               AND is_active = 1
+            FOR UPDATE
         """, (plan_id,))
 
         if cursor.fetchone() is None:
             raise ValueError("Plano inexistente ou indisponível.")
+
+        # Um utilizador só pode manter um pedido pendente por plano.
+        # A regra é comum aos pagamentos manuais e ao checkout BitPay.
+        pending_payment = cursor.execute("""
+            SELECT id
+            FROM payments
+            WHERE user_id = ?
+              AND plan_id = ?
+              AND status = 'pending'
+            ORDER BY id ASC
+            LIMIT 1
+        """, (user_id, plan_id)).fetchone()
+        if pending_payment:
+            raise ValueError(
+                "Já existe um pagamento pendente para este plano. "
+                "Conclua ou aguarde a análise do pedido existente antes de criar outro."
+            )
 
         normalized_reference = (
             re.sub(r"[^A-Za-z0-9]", "", transaction_reference.strip()).upper()
@@ -2907,6 +2931,10 @@ def confirm_payment_and_activate_subscription(
     starts_at: Optional[str] = None,
     reviewed_by: Optional[int] = None,
     admin_note: Optional[str] = None,
+    payment_provider: Optional[str] = None,
+    provider_transaction_id: Optional[str] = None,
+    provider_subscription_id: Optional[str] = None,
+    provider_customer_id: Optional[str] = None,
 ):
     """
     Confirma um pagamento pendente e ativa a subscrição.
@@ -2939,8 +2967,9 @@ def confirm_payment_and_activate_subscription(
 
             WHERE payments.id = ?
               AND payments.status = 'pending'
+              AND payments.payment_provider IS NOT DISTINCT FROM COALESCE(?, payments.payment_provider)
             FOR UPDATE OF payments
-        """, (payment_id,))
+        """, (payment_id, payment_provider, payment_provider))
 
         payment = cursor.fetchone()
 
@@ -2967,15 +2996,21 @@ def confirm_payment_and_activate_subscription(
                 starts_at,
                 expires_at,
                 auto_renew,
+                billing_provider,
+                provider_subscription_id,
+                provider_customer_id,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, 'active', ?, ?, 0, ?, ?)
+            VALUES (?, ?, 'active', ?, ?, 0, ?, ?, ?, ?, ?)
         """, (
             payment["user_id"],
             payment["plan_id"],
             start,
             expires_at,
+            payment_provider,
+            provider_subscription_id,
+            provider_customer_id,
             now_text,
             now_text,
         ))
@@ -2994,6 +3029,7 @@ def confirm_payment_and_activate_subscription(
                 confirmed_at = ?,
                 verification_source = ?,
                 verified_at = ?,
+                provider_transaction_id = COALESCE(?, provider_transaction_id),
                 updated_at = ?
             WHERE id = ?
               AND status = 'pending'
@@ -3005,6 +3041,7 @@ def confirm_payment_and_activate_subscription(
             now_text,
             "provider_webhook" if not reviewed_by else "admin_manual",
             now_text,
+            provider_transaction_id,
             now_text,
             payment_id,
         ))
@@ -3033,6 +3070,105 @@ def confirm_payment_and_activate_subscription(
             "expires_at": expires_at,
             "reviewed_by": reviewed_by,
         }
+
+def record_paddle_renewal(
+    original_payment_id: int,
+    provider_transaction_id: str,
+    provider_subscription_id: str,
+    provider_customer_id: Optional[str],
+    amount: Decimal,
+    period_starts_at: str,
+    period_ends_at: str,
+):
+    """Regista uma renovação Paddle, prolonga a subscrição e cria novo lote de créditos."""
+    now_text = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        original = cursor.execute("""
+            SELECT payments.*, subscriptions.provider_subscription_id
+            FROM payments
+            INNER JOIN subscriptions ON subscriptions.id = payments.subscription_id
+            WHERE payments.id = ?
+              AND payments.payment_provider = 'paddle'
+              AND payments.status = 'confirmed'
+            FOR UPDATE OF payments, subscriptions
+        """, (original_payment_id,)).fetchone()
+        if original is None:
+            raise ValueError("Pagamento original Paddle não encontrado.")
+        if original["provider_subscription_id"] != provider_subscription_id:
+            raise ValueError("A renovação não pertence à subscrição original.")
+
+        existing = cursor.execute("""
+            SELECT id, subscription_id
+            FROM payments
+            WHERE payment_provider = 'paddle'
+              AND provider_transaction_id = ?
+        """, (provider_transaction_id,)).fetchone()
+        if existing:
+            if existing["subscription_id"] != original["subscription_id"]:
+                raise ValueError("A transacção Paddle já está associada a outra subscrição.")
+            return {
+                "payment_id": int(existing["id"]),
+                "subscription_id": int(original["subscription_id"]),
+                "duplicate": True,
+            }
+
+        cursor.execute("""
+            INSERT INTO payments (
+                user_id, plan_id, amount, currency, payment_method,
+                payment_provider, transaction_reference, provider_transaction_id,
+                status, subscription_id, created_at, updated_at,
+                confirmed_at, verification_source, verified_at
+            )
+            VALUES (?, ?, ?, 'USD', 'card', 'paddle', ?, ?, 'confirmed',
+                    ?, ?, ?, ?, 'provider_webhook', ?)
+        """, (
+            original["user_id"],
+            original["plan_id"],
+            amount,
+            "paddle_renewal_" + provider_transaction_id,
+            provider_transaction_id,
+            original["subscription_id"],
+            now_text,
+            now_text,
+            now_text,
+            now_text,
+        ))
+        renewal_payment_id = cursor.lastrowid
+
+        cursor.execute("""
+            UPDATE subscriptions
+            SET status = 'active',
+                expires_at = ?,
+                next_billing_at = ?,
+                updated_at = ?
+            WHERE id = ?
+              AND billing_provider = 'paddle'
+              AND provider_subscription_id = ?
+        """, (
+            period_ends_at,
+            period_ends_at,
+            now_text,
+            original["subscription_id"],
+            provider_subscription_id,
+        ))
+        if cursor.rowcount != 1:
+            raise RuntimeError("Não foi possível prolongar a subscrição Paddle.")
+
+        activate_payment_credits(
+            connection,
+            renewal_payment_id,
+            int(original["subscription_id"]),
+            period_starts_at,
+            period_ends_at,
+            now_text,
+        )
+        return {
+            "payment_id": int(renewal_payment_id),
+            "subscription_id": int(original["subscription_id"]),
+            "duplicate": False,
+        }
+
 
 # ============================================================
 # ESTATÍSTICAS DO PERFIL DO UTILIZADOR
