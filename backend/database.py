@@ -2961,7 +2961,7 @@ def confirm_payment_and_activate_subscription(
 
             WHERE payments.id = ?
               AND payments.status = 'pending'
-              AND payments.payment_provider = COALESCE(?, payments.payment_provider)
+              AND payments.payment_provider IS NOT DISTINCT FROM COALESCE(?, payments.payment_provider)
             FOR UPDATE OF payments
         """, (payment_id, payment_provider, payment_provider))
 
