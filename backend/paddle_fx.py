@@ -97,14 +97,15 @@ def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
         raise ValueError("A página oficial do BNA não apresentou uma data identificável.")
     if page_date > today or (today - page_date).days > MAX_RATE_AGE_DAYS:
         raise ValueError("A taxa publicada pelo BNA está desactualizada ou tem data inválida.")
+    if not re.search(r"\bVenda\b|\bSell\b", page_text, re.I):
+        raise ValueError("A página do BNA não identifica a coluna de venda da moeda.")
 
     rows = [row for row in parser.rows if re.search(r"\bUSD\b|\bD[oó]lar\b|\bUS\s*Dollar\b", row, re.I)]
     candidates = []
     for row in rows:
-        # Prefer the venda/sell column; last numeric value is normally the
-        # selling rate in the BNA currency table. Reject rows with ambiguity.
+        # Require at least buy and sell values; select the last (sell) value.
         values = _decimal_candidates(row)
-        if values:
+        if len(values) >= 2:
             candidates.append(values[-1])
     if len(candidates) != 1:
         raise ValueError("Não foi possível identificar inequivocamente a taxa de venda USD/AOA no BNA.")
