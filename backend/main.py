@@ -123,6 +123,7 @@ from database import (
     get_all_payments,
     update_payment_status,
     confirm_payment_and_activate_subscription,
+    record_paddle_renewal,
     activate_payment_credits,
     consume_user_credit,
     restore_user_credit,
@@ -3977,7 +3978,24 @@ def _process_paddle_event(event: dict):
                 raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
 
             if payment.get("status") == "confirmed":
-                if payment.get("provider_transaction_id") != transaction_id:
+                if payment.get("provider_transaction_id") == transaction_id:
+                    pass
+                elif event_data.get("origin") == "subscription_recurring":
+                    billing_period = event_data.get("billing_period") or {}
+                    period_starts_at = billing_period.get("starts_at") or occurred_at or received_at
+                    period_ends_at = billing_period.get("ends_at")
+                    if not period_ends_at:
+                        raise ValueError("A renovação Paddle não contém o fim do período de facturação.")
+                    record_paddle_renewal(
+                        payment_id,
+                        transaction_id,
+                        subscription_id,
+                        customer_id,
+                        Decimal(str(payment.get("amount"))),
+                        period_starts_at,
+                        period_ends_at,
+                    )
+                else:
                     raise ValueError("O pagamento já foi confirmado por outra operação.")
             elif payment.get("status") == "pending":
                 confirmation = confirm_payment_and_activate_subscription(
@@ -4022,6 +4040,7 @@ def _process_paddle_event(event: dict):
                         cursor.execute("""
                             UPDATE subscriptions
                             SET status = ?,
+                                expires_at = COALESCE(?, expires_at),
                                 next_billing_at = ?,
                                 cancel_at_period_end = ?,
                                 updated_at = ?
@@ -4030,6 +4049,7 @@ def _process_paddle_event(event: dict):
                               AND (updated_at IS NULL OR updated_at <= ?)
                         """, (
                             local_status,
+                            current_period.get("ends_at"),
                             current_period.get("ends_at"),
                             cancel_at_period_end,
                             occurred_at or received_at,
