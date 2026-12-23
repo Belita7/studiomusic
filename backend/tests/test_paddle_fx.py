@@ -75,9 +75,11 @@ class PaddleFxTests(unittest.TestCase):
                 },
             }],
         }
-        with patch("paddle_fx.fetch_paddle_subscription", return_value=live), \\
-             patch("paddle_fx._paddle_request") as paddle:
-            result = update_subscription_for_next_period(
+        with patch("paddle_fx.fetch_paddle_subscription", return_value=live):
+            with patch("paddle_fx._paddle_request") as paddle:
+                result = update_subscription_for_next_period(
+                    subscription, plan, rate, lambda: None
+                )
                 subscription, plan, rate, lambda: None
             )
         self.assertTrue(result["skipped"])
