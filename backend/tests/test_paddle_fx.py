@@ -21,12 +21,28 @@ class PaddleFxTests(unittest.TestCase):
         quote = parse_bna_usd_rate(html, today=today)
         self.assertEqual(quote["rate_aoa"], Decimal("913.000"))
         self.assertEqual(quote["rate_date"], "2026-12-23")
+        self.assertEqual(quote["source_published_date"], "2026-12-23")
+        self.assertEqual(quote["date_basis"], "observed_in_angola")
 
-    def test_reject_stale_rate(self):
-        stale = (date(2026, 12, 23) - timedelta(days=2)).strftime("%d/%m/%Y")
-        html = f"<p>Data: {stale}</p><table><tr><td>USD</td><td>913,000</td></tr></table>"
-        with self.assertRaises(ValueError):
-            parse_bna_usd_rate(html, today=date(2026, 12, 23))
+    def test_missing_bna_publication_date_uses_observation_date(self):
+        html = """
+        <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
+        <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
+        """
+        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
+        self.assertEqual(quote["rate_date"], "2026-12-23")
+        self.assertIsNone(quote["source_published_date"])
+        self.assertEqual(quote["date_basis"], "observed_in_angola")
+
+    def test_source_publication_date_is_recorded_but_does_not_replace_observation_date(self):
+        html = """
+        <p>Data: 21/12/2026</p>
+        <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
+        <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
+        """
+        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
+        self.assertEqual(quote["rate_date"], "2026-12-23")
+        self.assertEqual(quote["source_published_date"], "2026-12-21")
 
     def test_reject_ambiguous_usd_rows(self):
         html = """
