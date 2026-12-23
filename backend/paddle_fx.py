@@ -198,6 +198,30 @@ def _paddle_request(method: str, path: str, payload=None) -> dict:
     return body["data"]
 
 
+def _next_period_end(start: datetime, cycle: dict) -> datetime:
+    interval = str(cycle.get("interval") or "month").lower()
+    frequency = int(cycle.get("frequency") or 1)
+    if frequency < 1 or frequency > 24:
+        raise ValueError("Ciclo de facturação Paddle inválido.")
+    if interval == "day":
+        return start + timedelta(days=frequency)
+    if interval == "week":
+        return start + timedelta(weeks=frequency)
+    if interval == "month":
+        month_index = start.year * 12 + (start.month - 1) + frequency
+        year, month0 = divmod(month_index, 12)
+        month = month0 + 1
+        import calendar
+        day = min(start.day, calendar.monthrange(year, month)[1])
+        return start.replace(year=year, month=month, day=day)
+    if interval == "year":
+        import calendar
+        year = start.year + frequency
+        day = min(start.day, calendar.monthrange(year, start.month)[1])
+        return start.replace(year=year, day=day)
+    raise ValueError("Intervalo de facturação Paddle não suportado.")
+
+
 def update_subscription_for_next_period(
     subscription: dict, plan: dict, rate: dict, get_connection
 ) -> dict:
@@ -221,7 +245,8 @@ def update_subscription_for_next_period(
     # A monthly subscription's new period starts at next_billed_at.
     # Paddle's transaction webhook supplies the authoritative period end.
     period_start_dt = datetime.fromisoformat(str(period_start).replace("Z", "+00:00"))
-    period_end = (period_start_dt + timedelta(days=31)).isoformat()
+    billing_cycle = (items[0].get("price") or {}).get("billing_cycle") or {"interval": "month", "frequency": 1}
+    period_end = _next_period_end(period_start_dt, billing_cycle).isoformat()
     items = live.get("items") or []
     if len(items) != 1 or not items[0].get("price", {}).get("product_id"):
         raise ValueError("A subscrição não tem exactamente um item recorrente identificável; alteração recusada.")
