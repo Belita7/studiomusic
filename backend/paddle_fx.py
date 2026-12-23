@@ -1,0 +1,313 @@
+"""Daily BNA FX quotes and safe Paddle subscription repricing.
+
+The worker is deliberately fail-closed: an unavailable, stale, ambiguous, or
+out-of-range BNA quote never changes a Paddle subscription.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from html.parser import HTMLParser
+from typing import Optional
+
+import requests
+
+logger = logging.getLogger("studiomusic.paddle_fx")
+BNA_URL = os.getenv("BNA_RATES_URL", "https://www.bna.ao/").strip()
+USER_AGENT = "StudioMusic.AI/1.0 (official BNA exchange-rate reader)"
+MIN_RATE = Decimal("100")
+MAX_RATE = Decimal("5000")
+MAX_RATE_AGE_DAYS = 1
+
+
+class _PageText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.row = []
+        self.rows = []
+        self.in_cell = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.row = []
+        elif tag in ("td", "th"):
+            self.in_cell = True
+        elif tag in ("script", "style"):
+            self.in_cell = False
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th"):
+            self.in_cell = False
+        elif tag == "tr" and self.row:
+            self.rows.append(" | ".join(self.row))
+
+    def handle_data(self, data):
+        value = " ".join(data.split())
+        if not value:
+            return
+        self.parts.append(value)
+        if self.in_cell:
+            self.row.append(value)
+
+
+def _parse_date(text: str) -> Optional[date]:
+    patterns = (
+        r"(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)",
+        r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?!\d)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if not match:
+            continue
+        a, b, c = map(int, match.groups())
+        try:
+            if pattern.startswith("(?<!\\d)(\\d{4})"):
+                return date(a, b, c)
+            return date(c, b, a)
+        except ValueError:
+            continue
+    return None
+
+
+def _decimal_candidates(text: str) -> list[Decimal]:
+    values = []
+    for raw in re.findall(r"(?<![\w])\d{1,3}(?:[ .]\d{3})*(?:,\d{1,4}|\.\d{1,4})?", text):
+        normalized = raw.replace(" ", "").replace(".", "").replace(",", ".")
+        try:
+            value = Decimal(normalized)
+        except Exception:
+            continue
+        if MIN_RATE <= value <= MAX_RATE:
+            values.append(value)
+    return values
+
+
+def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
+    """Extract the USD selling quote only when page evidence is unambiguous."""
+    parser = _PageText()
+    parser.feed(html)
+    page_text = " ".join(parser.parts)
+    page_date = _parse_date(page_text)
+    today = today or datetime.now(timezone.utc).date()
+    if page_date is None:
+        raise ValueError("A página oficial do BNA não apresentou uma data identificável.")
+    if page_date > today or (today - page_date).days > MAX_RATE_AGE_DAYS:
+        raise ValueError("A taxa publicada pelo BNA está desactualizada ou tem data inválida.")
+
+    rows = [row for row in parser.rows if re.search(r"\bUSD\b|\bD[oó]lar\b|\bUS\s*Dollar\b", row, re.I)]
+    candidates = []
+    for row in rows:
+        # Prefer the venda/sell column; last numeric value is normally the
+        # selling rate in the BNA currency table. Reject rows with ambiguity.
+        values = _decimal_candidates(row)
+        if values:
+            candidates.append(values[-1])
+    if len(candidates) != 1:
+        raise ValueError("Não foi possível identificar inequivocamente a taxa de venda USD/AOA no BNA.")
+    rate = candidates[0].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    return {"currency": "USD", "rate_aoa": rate, "rate_date": page_date.isoformat(), "source_url": BNA_URL}
+
+
+def fetch_bna_usd_rate(session=requests) -> dict:
+    response = session.get(
+        BNA_URL,
+        headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
+        timeout=(8, 20),
+    )
+    response.raise_for_status()
+    if "text/html" not in response.headers.get("Content-Type", "").lower():
+        raise ValueError("O endereço configurado do BNA não devolveu HTML.")
+    return parse_bna_usd_rate(response.text)
+
+
+def ensure_paddle_fx_schema(get_connection):
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paddle_fx_rates (
+                rate_date DATE PRIMARY KEY,
+                currency TEXT NOT NULL CHECK (currency = 'USD'),
+                rate_aoa NUMERIC(12,3) NOT NULL CHECK (rate_aoa > 0),
+                source_url TEXT NOT NULL,
+                fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paddle_renewal_quotes (
+                id BIGSERIAL PRIMARY KEY,
+                provider_subscription_id TEXT NOT NULL,
+                plan_id BIGINT NOT NULL REFERENCES plans(id),
+                billing_period_start TEXT NOT NULL,
+                billing_period_end TEXT NOT NULL,
+                amount_aoa NUMERIC(12,2) NOT NULL,
+                rate_aoa NUMERIC(12,3) NOT NULL,
+                rate_date DATE NOT NULL REFERENCES paddle_fx_rates(rate_date),
+                amount_usd NUMERIC(12,2) NOT NULL,
+                paddle_price_id TEXT,
+                status TEXT NOT NULL DEFAULT 'prepared'
+                    CHECK (status IN ('prepared','applied','paid','failed')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(provider_subscription_id, billing_period_start)
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_paddle_renewal_quotes_status
+            ON paddle_renewal_quotes(status, billing_period_end)
+        """)
+
+
+def save_bna_rate(get_connection, quote: dict) -> None:
+    with get_connection() as connection:
+        connection.execute("""
+            INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url)
+            VALUES (?, 'USD', ?, ?)
+            ON CONFLICT (rate_date) DO UPDATE
+            SET rate_aoa = EXCLUDED.rate_aoa,
+                source_url = EXCLUDED.source_url,
+                fetched_at = NOW()
+        """, (quote["rate_date"], str(quote["rate_aoa"]), quote["source_url"]))
+
+
+def amount_usd_for_plan(amount_aoa: Decimal, rate_aoa: Decimal) -> Decimal:
+    if amount_aoa <= 0 or rate_aoa < MIN_RATE or rate_aoa > MAX_RATE:
+        raise ValueError("Valor AOA ou taxa cambial fora dos limites permitidos.")
+    return (amount_aoa / rate_aoa).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _paddle_request(method: str, path: str, payload=None) -> dict:
+    api_key = os.getenv("PADDLE_API_KEY", "").strip()
+    env = os.getenv("PADDLE_ENV", "sandbox").strip().lower()
+    if not api_key:
+        raise RuntimeError("PADDLE_API_KEY não configurada.")
+    if env not in {"live", "production", "sandbox"}:
+        raise RuntimeError("PADDLE_ENV deve ser sandbox ou live.")
+    base = "https://sandbox-api.paddle.com" if env == "sandbox" else "https://api.paddle.com"
+    response = requests.request(
+        method, base + path,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json=payload, timeout=(8, 25),
+    )
+    response.raise_for_status()
+    body = response.json()
+    if not isinstance(body, dict) or not isinstance(body.get("data"), dict):
+        raise ValueError("Resposta inesperada da API Paddle.")
+    return body["data"]
+
+
+def update_subscription_for_next_period(
+    subscription: dict, plan: dict, rate: dict, get_connection
+) -> dict:
+    subscription_id = subscription["provider_subscription_id"]
+    next_billed_at = subscription.get("next_billing_at")
+    if not subscription_id or not next_billed_at:
+        raise ValueError("Subscrição sem identificador ou data de renovação.")
+    due = datetime.fromisoformat(str(next_billed_at).replace("Z", "+00:00"))
+    now = datetime.now(timezone.utc)
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    seconds = (due - now).total_seconds()
+    if seconds <= 1800 or seconds > 36 * 3600:
+        return {"skipped": True, "reason": "fora da janela segura de actualização"}
+
+    live = _paddle_request("GET", f"/subscriptions/{subscription_id}")
+    if live.get("status") != "active":
+        return {"skipped": True, "reason": "subscrição Paddle não está activa"}
+    period = live.get("current_billing_period") or {}
+    period_start = live.get("next_billed_at") or next_billed_at
+    period_end = live.get("next_billed_at") or next_billed_at
+    items = live.get("items") or []
+    if len(items) != 1 or not items[0].get("price", {}).get("product_id"):
+        raise ValueError("A subscrição não tem exactamente um item recorrente identificável; alteração recusada.")
+
+    amount_aoa = Decimal(str(plan["price"]))
+    rate_aoa = Decimal(str(rate["rate_aoa"]))
+    amount_usd = amount_usd_for_plan(amount_aoa, rate_aoa)
+    item = items[0]
+    product_id = item["price"]["product_id"]
+    quantity = int(item.get("quantity") or 1)
+    payload = {
+        "items": [{
+            "quantity": quantity,
+            "price": {
+                "description": f"StudioMusic.AI {plan['code']} — renovação",
+                "product_id": product_id,
+                "billing_cycle": {"interval": "month", "frequency": 1},
+                "tax_mode": item["price"].get("tax_mode", "account_setting"),
+                "unit_price": {"amount": str(int(amount_usd * 100)), "currency_code": "USD"},
+            },
+        }],
+        "proration_billing_mode": "do_not_bill",
+    }
+    # Persist the expected amount before making the remote mutation. If the
+    # Paddle PATCH fails, the quote remains prepared and can safely be retried.
+    with get_connection() as connection:
+        connection.execute("""
+            INSERT INTO paddle_renewal_quotes(
+                provider_subscription_id, plan_id, billing_period_start,
+                billing_period_end, amount_aoa, rate_aoa, rate_date, amount_usd, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'prepared')
+            ON CONFLICT(provider_subscription_id, billing_period_start) DO UPDATE
+            SET amount_aoa=EXCLUDED.amount_aoa, rate_aoa=EXCLUDED.rate_aoa,
+                rate_date=EXCLUDED.rate_date, amount_usd=EXCLUDED.amount_usd,
+                status='prepared', updated_at=NOW()
+        """, (
+            subscription_id, plan["id"], str(period_start), str(period_end),
+            str(amount_aoa), str(rate_aoa), rate["rate_date"], str(amount_usd),
+        ))
+    updated = _paddle_request("PATCH", f"/subscriptions/{subscription_id}", payload)
+    with get_connection() as connection:
+        connection.execute("""
+            UPDATE paddle_renewal_quotes
+            SET status='applied', updated_at=NOW()
+            WHERE provider_subscription_id=? AND billing_period_start=?
+        """, (subscription_id, str(period_start)))
+    return {"subscription_id": subscription_id, "amount_aoa": str(amount_aoa),
+            "amount_usd": str(amount_usd), "rate_aoa": str(rate_aoa),
+            "rate_date": rate["rate_date"], "paddle_status": updated.get("status")}
+
+
+def run_daily_paddle_fx_job(get_connection) -> dict:
+    """Fetch BNA once and reprice eligible Paddle renewals; never use stale FX."""
+    rate = fetch_bna_usd_rate()
+    save_bna_rate(get_connection, rate)
+    updated, skipped, errors = [], [], []
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT s.*, p.code AS plan_code, p.price AS plan_price
+            FROM subscriptions s
+            JOIN plans p ON p.id=s.plan_id
+            WHERE s.billing_provider='paddle'
+              AND s.provider_subscription_id IS NOT NULL
+              AND s.status='active'
+              AND COALESCE(s.auto_renew, 1)=1
+              AND COALESCE(s.cancel_at_period_end, 0)=0
+              AND s.next_billing_at IS NOT NULL
+              AND p.code IN ('starter','basic','premium')
+            ORDER BY s.next_billing_at
+        """).fetchall()
+    for row in rows:
+        try:
+            result = update_subscription_for_next_period(
+                dict(row),
+                {"id": row["plan_id"], "code": row["plan_code"], "price": row["plan_price"]},
+                rate, get_connection,
+            )
+            (skipped if result.get("skipped") else updated).append(result)
+        except Exception as exc:
+            logger.exception("Falha ao actualizar renovação Paddle %s", row["provider_subscription_id"])
+            errors.append({"subscription_id": row["provider_subscription_id"], "error": str(exc)[:300]})
+    return {"rate": str(rate["rate_aoa"]), "rate_date": rate["rate_date"],
+            "updated": updated, "skipped": skipped, "errors": errors}
+
+
+if __name__ == "__main__":
+    from database import get_connection, init_database, migrate_international_billing
+    init_database()
+    migrate_international_billing()
+    ensure_paddle_fx_schema(get_connection)
+    result = run_daily_paddle_fx_job(get_connection)
+    print(result)
