@@ -20,6 +20,7 @@
 
 from fastapi import (
     FastAPI,
+    BackgroundTasks,
     HTTPException,
     Depends,
     Header,
@@ -3915,64 +3916,12 @@ def create_paddle_checkout(
 # PADDLE — WEBHOOKS ASSINADOS
 # ============================================================
 
-@app.post("/api/webhooks/paddle")
-async def paddle_webhook(request: Request):
-    if not PADDLE_WEBHOOK_SECRET:
-        logger.error("PADDLE_WEBHOOK_SECRET não configurado.")
-        raise HTTPException(status_code=503, detail="Webhook Paddle não configurado.")
-
-    raw_body = await request.body()
-    signature = request.headers.get("Paddle-Signature", "")
-    if not verify_paddle_signature(raw_body, signature, PADDLE_WEBHOOK_SECRET):
-        raise HTTPException(status_code=401, detail="Assinatura Paddle inválida.")
-
-    try:
-        event = parse_paddle_event(raw_body)
-    except PaddleWebhookError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
+def _process_paddle_event(event: dict):
     event_id = event["event_id"]
     event_type = event["event_type"]
     event_data = event["data"]
     occurred_at = event.get("occurred_at")
     received_at = datetime.utcnow().isoformat()
-    payload_json = raw_body.decode("utf-8")
-
-    # Reservar o evento antes de executar efeitos. A chave primária event_id
-    # impede que entregas repetidas criem subscrições/créditos duplicados.
-    with get_connection() as connection:
-        cursor = connection.cursor()
-        cursor.execute("""
-            INSERT INTO paddle_webhook_events (
-                event_id, event_type, occurred_at, processing_status,
-                payload_json, received_at
-            )
-            VALUES (?, ?, ?, 'processing', ?, ?)
-            ON CONFLICT (event_id) DO NOTHING
-        """, (event_id, event_type, occurred_at, payload_json, received_at))
-
-        if cursor.rowcount == 0:
-            existing = cursor.execute("""
-                SELECT processing_status
-                FROM paddle_webhook_events
-                WHERE event_id = ?
-                FOR UPDATE
-            """, (event_id,)).fetchone()
-            existing_status = existing["processing_status"] if existing else None
-            if existing_status == "processed":
-                return {"success": True, "duplicate": True}
-            if existing_status == "processing":
-                return JSONResponse(
-                    status_code=409,
-                    content={"success": False, "detail": "Evento já está a ser processado."}
-                )
-            cursor.execute("""
-                UPDATE paddle_webhook_events
-                SET processing_status = 'processing',
-                    error_message = NULL,
-                    processed_at = NULL
-                WHERE event_id = ?
-            """, (event_id,))
 
     try:
         if event_type == "transaction.completed":
@@ -4088,8 +4037,7 @@ async def paddle_webhook(request: Request):
                             occurred_at or received_at,
                         ))
 
-        # Outros tipos de evento são aceites e registados, mas não alteram
-        # pagamentos nem permissões.
+        # Tipos não utilizados são registados sem alterar permissões.
         with get_connection() as connection:
             connection.cursor().execute("""
                 UPDATE paddle_webhook_events
@@ -4098,8 +4046,6 @@ async def paddle_webhook(request: Request):
                     error_message = NULL
                 WHERE event_id = ?
             """, (datetime.utcnow().isoformat(), event_id))
-
-        return {"success": True, "event_id": event_id}
 
     except Exception as exc:
         logger.exception("Falha ao processar webhook Paddle %s (%s).", event_id, event_type)
@@ -4111,10 +4057,79 @@ async def paddle_webhook(request: Request):
                     processed_at = ?
                 WHERE event_id = ?
             """, (str(exc)[:1000], datetime.utcnow().isoformat(), event_id))
-        raise HTTPException(
-            status_code=500,
-            detail="Não foi possível processar a notificação Paddle."
-        ) from exc
+
+
+@app.post("/api/webhooks/paddle")
+async def paddle_webhook(request: Request, background_tasks: BackgroundTasks):
+    if not PADDLE_WEBHOOK_SECRET:
+        logger.error("PADDLE_WEBHOOK_SECRET não configurado.")
+        raise HTTPException(status_code=503, detail="Webhook Paddle não configurado.")
+
+    raw_body = await request.body()
+    signature = request.headers.get("Paddle-Signature", "")
+    if not verify_paddle_signature(raw_body, signature, PADDLE_WEBHOOK_SECRET):
+        raise HTTPException(status_code=401, detail="Assinatura Paddle inválida.")
+
+    try:
+        event = parse_paddle_event(raw_body)
+    except PaddleWebhookError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    event_id = event["event_id"]
+    received_at = datetime.utcnow()
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute("""
+            INSERT INTO paddle_webhook_events (
+                event_id, event_type, occurred_at, processing_status,
+                payload_json, received_at
+            )
+            VALUES (?, ?, ?, 'processing', ?, ?)
+            ON CONFLICT (event_id) DO NOTHING
+        """, (
+            event_id,
+            event["event_type"],
+            event.get("occurred_at"),
+            raw_body.decode("utf-8"),
+            received_at.isoformat(),
+        ))
+
+        should_queue = cursor.rowcount == 1
+        if not should_queue:
+            existing = cursor.execute("""
+                SELECT processing_status, received_at
+                FROM paddle_webhook_events
+                WHERE event_id = ?
+                FOR UPDATE
+            """, (event_id,)).fetchone()
+            status = existing["processing_status"] if existing else None
+            if status == "processed":
+                return {"success": True, "duplicate": True}
+            if status == "processing":
+                try:
+                    previous = datetime.fromisoformat(existing["received_at"])
+                    should_queue = (received_at - previous).total_seconds() > 120
+                except (TypeError, ValueError):
+                    should_queue = False
+                if not should_queue:
+                    return {"success": True, "duplicate": True, "processing": True}
+            if should_queue:
+                cursor.execute("""
+                    UPDATE paddle_webhook_events
+                    SET processing_status = 'processing',
+                        received_at = ?,
+                        error_message = NULL,
+                        processed_at = NULL
+                    WHERE event_id = ?
+                """, (received_at.isoformat(), event_id))
+
+    # O evento fica persistido antes da resposta. O processamento decorre
+    # em background para respeitar o limite de resposta de 5 segundos do Paddle.
+    background_tasks.add_task(_process_paddle_event, event)
+    return JSONResponse(
+        status_code=200,
+        content={"success": True, "accepted": True, "event_id": event_id}
+    )
 
 
 # ============================================================
