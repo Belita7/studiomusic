@@ -44,7 +44,7 @@ Criar um Render Cron Job independente (não executar dentro do servidor web):
 - **Name:** `studiomusic-paddle-fx`
 - **Root Directory:** `backend`
 - **Command:** `python paddle_fx.py`
-- **Schedule:** uma vez por dia, por exemplo `30 3 * * *` (UTC)
+- **Schedule:** uma vez por dia, por exemplo `30 8 * * *` (UTC), depois da actualização matinal habitual da taxa no site
 - **Environment:** mesmas variáveis privadas do serviço backend, especialmente `DATABASE_URL`, `PADDLE_ENV` e `PADDLE_API_KEY`.
 
 O worker só considera renovações previstas entre 30 minutos e 36 horas. Não altera o Paddle se a leitura falhar, a cotação estiver desactualizada/ambígua ou a subscrição não cumprir os critérios de segurança. Não executar um teste que force uma cobrança real.
