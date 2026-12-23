@@ -108,7 +108,7 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
     page_text = " ".join(parser.parts)
     matching_rows = list(dict.fromkeys(
         row for row in parser.rows
-        if re.search(r"USD\\s*/\\s*AOA|Dollar\\s+US|D[oó]lar\\s+US", row, re.I)
+        if re.search(r"USD\s*/\s*AOA|Dollar\s+US|D[oó]lar\s+US", row, re.I)
     ))
 
     rate_value = None
@@ -117,7 +117,7 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
         row = matching_rows[0]
         values = _bank_rate_values(row)
         timestamp_match = re.search(
-            r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+            r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
             row,
         )
         if len(values) >= 2 and timestamp_match:
@@ -131,8 +131,8 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
     # USD/AOA 964.445 2026-12-22 (08:10:02)
     if rate_value is None:
         single_quote = re.search(
-            r"USD\\s*/\\s*AOA\\s+([0-9]{2,4}[.,][0-9]{1,4})\\s+"
-            r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+            r"USD\s*/\s*AOA\s+([0-9]{2,4}[.,][0-9]{1,4})\s+"
+            r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
             page_text,
             re.I,
         )
