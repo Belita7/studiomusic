@@ -4983,7 +4983,7 @@ def create_payment_request(
             "network": P2P_USDC_NETWORK,
             "wallet_address": P2P_USDC_WALLET_ADDRESS
         })
-    elif payment_method == "unifi_transfer" and P2P_USD_AOA_RATE > 0:
+    elif payment_method == "unifi_transfer":
         transfer_amount = unifi_transfer_amount(
             amount, plan_currency, P2P_USD_AOA_RATE
         )
