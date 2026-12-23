@@ -24,6 +24,15 @@ class PaddleFxTests(unittest.TestCase):
         self.assertEqual(quote["source_published_date"], "2026-12-23")
         self.assertEqual(quote["date_basis"], "observed_in_angola")
 
+    def test_current_bna_reference_rate_table_with_single_usd_value(self):
+        html = """
+        <h2>Taxa de Câmbio</h2>
+        <table><tr><td>USD</td><td>913,000</td></tr></table>
+        """
+        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
+        self.assertEqual(quote["rate_aoa"], Decimal("913.000"))
+        self.assertEqual(quote["rate_date"], "2026-12-23")
+
     def test_missing_bna_publication_date_uses_observation_date(self):
         html = """
         <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
