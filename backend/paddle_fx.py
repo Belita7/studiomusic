@@ -223,13 +223,22 @@ def _next_period_end(start: datetime, cycle: dict) -> datetime:
     raise ValueError("Intervalo de facturação Paddle não suportado.")
 
 
+def fetch_paddle_subscription(subscription_id: str) -> dict:
+    return _paddle_request("GET", f"/subscriptions/{subscription_id}")
+
+
 def update_subscription_for_next_period(
     subscription: dict, plan: dict, rate: dict, get_connection
 ) -> dict:
-    subscription_id = subscription["provider_subscription_id"]
-    next_billed_at = subscription.get("next_billing_at")
-    if not subscription_id or not next_billed_at:
-        raise ValueError("Subscrição sem identificador ou data de renovação.")
+    subscription_id = subscription.get("provider_subscription_id")
+    if not subscription_id:
+        raise ValueError("Subscrição sem identificador Paddle.")
+    live = fetch_paddle_subscription(subscription_id)
+    if live.get("status") != "active":
+        return {"skipped": True, "reason": "subscrição Paddle não está activa"}
+    next_billed_at = live.get("next_billed_at") or subscription.get("next_billing_at")
+    if not next_billed_at:
+        raise ValueError("Paddle não devolveu a data da próxima renovação.")
     due = datetime.fromisoformat(str(next_billed_at).replace("Z", "+00:00"))
     now = datetime.now(timezone.utc)
     if due.tzinfo is None:
@@ -237,10 +246,12 @@ def update_subscription_for_next_period(
     seconds = (due - now).total_seconds()
     if seconds <= 1800 or seconds > 36 * 3600:
         return {"skipped": True, "reason": "fora da janela segura de actualização"}
-
-    live = _paddle_request("GET", f"/subscriptions/{subscription_id}")
-    if live.get("status") != "active":
-        return {"skipped": True, "reason": "subscrição Paddle não está activa"}
+    if not subscription.get("next_billing_at"):
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE subscriptions SET next_billing_at=?, updated_at=?
+                WHERE provider_subscription_id=? AND billing_provider='paddle'
+            """, (str(next_billed_at), datetime.utcnow().isoformat(), subscription_id))
     items = live.get("items") or []
     if len(items) != 1 or not items[0].get("price", {}).get("product_id"):
         raise ValueError("A subscrição não tem exactamente um item recorrente identificável; alteração recusada.")
@@ -312,7 +323,7 @@ def run_daily_paddle_fx_job(get_connection) -> dict:
               AND s.provider_subscription_id IS NOT NULL
               AND s.status='active'
               AND COALESCE(s.cancel_at_period_end, 0)=0
-              AND s.next_billing_at IS NOT NULL
+              AND (s.next_billing_at IS NULL OR s.next_billing_at::timestamptz <= NOW() + INTERVAL '36 hours')
               AND p.code IN ('starter','basic','premium')
             ORDER BY s.next_billing_at
         """).fetchall()
