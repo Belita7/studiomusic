@@ -1,68 +1,49 @@
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timezone, timedelta
-from datetime import date, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
-from paddle_fx import parse_bna_usd_rate, amount_usd_for_plan, _next_period_end, update_subscription_for_next_period
-from datetime import datetime
+from paddle_fx import (
+    parse_standard_bank_usd_rate,
+    amount_usd_for_plan,
+    _next_period_end,
+    update_subscription_for_next_period,
+)
 
 
 class PaddleFxTests(unittest.TestCase):
-    def test_parse_official_usd_row_and_rate_date(self):
-        today = date(2026, 12, 23)
-        html = """
-        <html><body>
-          <p>Taxas de câmbio - Data: 23/12/2026</p>
-          <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
-          <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
-        </body></html>
+    def _bank_html(self, timestamp=None, buy="936.809", sell="964.445", extra_rows=""):
+        timestamp = timestamp or datetime.now(ZoneInfo("Africa/Luanda")).strftime("%Y-%m-%d (%H:%M:%S)")
+        return f"""
+        <html><body><table>
+          <tr><td>Dollar US</td><td>{buy}</td><td>USD/AOA</td>
+              <td>{timestamp}</td><td>{buy}</td><td>{sell}</td></tr>
+          {extra_rows}
+        </table></body></html>
         """
-        quote = parse_bna_usd_rate(html, today=today)
-        self.assertEqual(quote["rate_aoa"], Decimal("913.000"))
-        self.assertEqual(quote["rate_date"], "2026-12-23")
-        self.assertEqual(quote["source_published_date"], "2026-12-23")
-        self.assertEqual(quote["date_basis"], "observed_in_angola")
 
-    def test_current_bna_reference_rate_table_with_single_usd_value(self):
-        html = """
-        <h2>Taxa de Câmbio</h2>
-        <table><tr><td>USD</td><td>913,000</td></tr></table>
-        """
-        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
-        self.assertEqual(quote["rate_aoa"], Decimal("913.000"))
-        self.assertEqual(quote["rate_date"], "2026-12-23")
+    def test_parse_standard_bank_usd_sell_rate_and_timestamp(self):
+        quote = parse_standard_bank_usd_rate(self._bank_html())
+        self.assertEqual(quote["rate_aoa"], Decimal("964.445"))
+        self.assertEqual(quote["currency"], "USD")
+        self.assertEqual(quote["date_basis"], "standard_bank_timestamp")
+        self.assertEqual(quote["source_published_date"], quote["rate_date"])
+        self.assertIn("standardbank.co.ao", quote["source_url"])
 
-    def test_missing_bna_publication_date_uses_observation_date(self):
-        html = """
-        <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
-        <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
-        """
-        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
-        self.assertEqual(quote["rate_date"], "2026-12-23")
-        self.assertIsNone(quote["source_published_date"])
-        self.assertEqual(quote["date_basis"], "observed_in_angola")
-
-    def test_source_publication_date_is_recorded_but_does_not_replace_observation_date(self):
-        html = """
-        <p>Data: 21/12/2026</p>
-        <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
-        <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
-        """
-        quote = parse_bna_usd_rate(html, today=date(2026, 12, 23))
-        self.assertEqual(quote["rate_date"], "2026-12-23")
-        self.assertEqual(quote["source_published_date"], "2026-12-21")
+    def test_reject_missing_buy_or_sell_values(self):
+        with self.assertRaises(ValueError):
+            parse_standard_bank_usd_rate(self._bank_html(buy="", sell=""))
 
     def test_reject_ambiguous_usd_rows(self):
-        html = """
-        <p>Data: 23/12/2026</p>
-        <table>
-          <tr><td>USD</td><td>912,000</td></tr>
-          <tr><td>USD</td><td>913,000</td></tr>
-        </table>
-        """
+        extra = "<tr><td>Dollar US</td><td>936.809</td><td>USD/AOA</td><td>2026-12-22 (05:40:02)</td><td>936.809</td><td>964.445</td></tr>"
         with self.assertRaises(ValueError):
-            parse_bna_usd_rate(html, today=date(2026, 12, 23))
+            parse_standard_bank_usd_rate(self._bank_html(extra_rows=extra))
+
+    def test_reject_stale_bank_quote(self):
+        old = (datetime.now(ZoneInfo("Africa/Luanda")) - timedelta(days=4)).strftime("%Y-%m-%d (%H:%M:%S)")
+        with self.assertRaises(ValueError):
+            parse_standard_bank_usd_rate(self._bank_html(timestamp=old))
 
     def test_monthly_period_end_clamps_short_months(self):
         start = datetime(2027, 1, 31, 10, 0, 0)
@@ -79,23 +60,17 @@ class PaddleFxTests(unittest.TestCase):
         ]}
         with patch("paddle_fx._paddle_request", return_value=live) as paddle:
             with self.assertRaises(ValueError):
-                update_subscription_for_next_period(subscription, plan,
-                    {"rate_aoa": Decimal("913"), "rate_date": "2026-12-23"}, lambda: None)
+                update_subscription_for_next_period(
+                    subscription, plan,
+                    {"rate_aoa": Decimal("964.445"), "rate_date": "2026-12-23"},
+                    lambda: None,
+                )
         paddle.assert_called_once_with("GET", "/subscriptions/sub_test")
 
-    def test_aoa_to_usd_rounding(self):
-        self.assertEqual(
-            amount_usd_for_plan(Decimal("5000"), Decimal("913.000")),
-            Decimal("5.48"),
-        )
-        self.assertEqual(
-            amount_usd_for_plan(Decimal("8000"), Decimal("913.000")),
-            Decimal("8.76"),
-        )
-        self.assertEqual(
-            amount_usd_for_plan(Decimal("15000"), Decimal("913.000")),
-            Decimal("16.43"),
-        )
+    def test_aoa_to_usd_rounding_uses_sell_rate(self):
+        self.assertEqual(amount_usd_for_plan(Decimal("5000"), Decimal("964.445")), Decimal("5.18"))
+        self.assertEqual(amount_usd_for_plan(Decimal("8000"), Decimal("964.445")), Decimal("8.29"))
+        self.assertEqual(amount_usd_for_plan(Decimal("15000"), Decimal("964.445")), Decimal("15.55"))
 
 
 if __name__ == "__main__":
