@@ -8,10 +8,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from html.parser import HTMLParser
-from typing import Optional
 from zoneinfo import ZoneInfo
 from urllib.parse import urljoin
 
@@ -23,70 +21,6 @@ USER_AGENT = "Mozilla/5.0 (compatible; StudioMusic.AI/1.0; FX rate reader)"
 MAX_RATE_AGE_HOURS = 72
 MIN_RATE = Decimal("100")
 MAX_RATE = Decimal("5000")
-MAX_RATE_AGE_DAYS = 1
-
-
-class _PageText(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-        self.row = []
-        self.rows = []
-        self.in_cell = False
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "tr":
-            self.row = []
-        elif tag in ("td", "th"):
-            self.in_cell = True
-        elif tag in ("script", "style"):
-            self.in_cell = False
-
-    def handle_endtag(self, tag):
-        if tag in ("td", "th"):
-            self.in_cell = False
-        elif tag == "tr" and self.row:
-            self.rows.append(" | ".join(self.row))
-
-    def handle_data(self, data):
-        value = " ".join(data.split())
-        if not value:
-            return
-        self.parts.append(value)
-        if self.in_cell:
-            self.row.append(value)
-
-
-def _parse_date(text: str) -> Optional[date]:
-    patterns = (
-        r"(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)",
-        r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?!\d)",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, text)
-        if not match:
-            continue
-        a, b, c = map(int, match.groups())
-        try:
-            if pattern.startswith("(?<!\\d)(\\d{4})"):
-                return date(a, b, c)
-            return date(c, b, a)
-        except ValueError:
-            continue
-    return None
-
-
-def _decimal_candidates(text: str) -> list[Decimal]:
-    values = []
-    for raw in re.findall(r"(?<![\w])\d{1,3}(?:[ .]\d{3})*(?:,\d{1,4}|\.\d{1,4})?", text):
-        normalized = raw.replace(" ", "").replace(".", "").replace(",", ".")
-        try:
-            value = Decimal(normalized)
-        except Exception:
-            continue
-        if MIN_RATE <= value <= MAX_RATE:
-            values.append(value)
-    return values
 
 
 def parse_standard_bank_usd_rate(payload, source_url: str = STANDARD_BANK_URL) -> dict:
