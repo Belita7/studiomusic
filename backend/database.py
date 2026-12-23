@@ -2645,6 +2645,7 @@ def create_payment(
             FROM plans
             WHERE id = ?
               AND is_active = 1
+            FOR UPDATE
         """, (plan_id,))
 
         if cursor.fetchone() is None:
