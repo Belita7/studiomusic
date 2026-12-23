@@ -307,7 +307,10 @@ function renderPlans(plans) {
             // Mostrar apenas métodos aceites para a moeda deste plano.
             configuredPaymentMethods = allConfiguredPaymentMethods.filter(method => {
                 if (currency === "USD") return method.id === "unifi_transfer";
-                if (currency === "AOA") return ["unifi_transfer", "bank_transfer", "multicaixa_express", "usdc"].includes(method.id);
+                if (currency === "AOA") {
+                    if (method.id === "unifi_transfer") return Number(method.aoa_per_usd) > 0;
+                    return ["bank_transfer", "multicaixa_express", "usdc"].includes(method.id);
+                }
                 return String(method.currency || "").toUpperCase() === currency;
             });
 
