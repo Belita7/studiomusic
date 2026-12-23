@@ -4718,8 +4718,16 @@ def list_plans():
 @app.get("/api/payments/p2p/options")
 def p2p_payment_options(user=Depends(get_current_user)):
     methods = []
-    if P2P_UNIFI_DETAILS and P2P_USD_AOA_RATE > 0:
-        methods.append({"id": "unifi_transfer", "label": "Transferência internacional UniFi", "details": P2P_UNIFI_DETAILS, "currency": "USD", "aoa_per_usd": str(P2P_USD_AOA_RATE)})
+    if P2P_UNIFI_DETAILS:
+        unifi_method = {
+            "id": "unifi_transfer",
+            "label": "Transferência internacional UniFi",
+            "details": P2P_UNIFI_DETAILS,
+            "currency": "USD"
+        }
+        if P2P_USD_AOA_RATE > 0:
+            unifi_method["aoa_per_usd"] = str(P2P_USD_AOA_RATE)
+        methods.append(unifi_method)
     if P2P_BANK_DETAILS:
         methods.append({"id": "bank_transfer", "label": "Transferência bancária", "details": P2P_BANK_DETAILS, "currency": "AOA"})
     if P2P_MULTICAIXA_DETAILS:
@@ -4881,8 +4889,6 @@ def create_payment_request(
             detail="Método de pagamento inválido."
         )
 
-    if payment_method == "unifi_transfer" and not (P2P_UNIFI_DETAILS and P2P_USD_AOA_RATE > 0):
-        raise HTTPException(status_code=503, detail="Configure os dados UniFi e a taxa AOA/USD antes de activar este método.")
     # Mantém compatibilidade com os fluxos antigos de bank_transfer e
     # multicaixa_express; estes métodos já eram aceites pelo endpoint.
     if payment_method == "usdc" and not (P2P_USDC_WALLET_ADDRESS and P2P_USDC_NETWORK and P2P_USDC_AOA_RATE > 0):
@@ -4914,6 +4920,12 @@ def create_payment_request(
         validate_plan_payment_currency(payment_method, plan_currency)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
+    if payment_method == "unifi_transfer":
+        if not P2P_UNIFI_DETAILS:
+            raise HTTPException(status_code=503, detail="Configure os dados de transferência UniFi antes de activar este método.")
+        if plan_currency == "AOA" and P2P_USD_AOA_RATE <= 0:
+            raise HTTPException(status_code=503, detail="Configure a taxa AOA/USD para pagamentos UniFi de planos em AOA.")
 
     amount = float(
         plan.get("price", 0)
