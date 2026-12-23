@@ -17,6 +17,16 @@
 3. A chave `PADDLE_API_KEY` precisa da permissão `subscription.write`. Não colocar a chave no frontend.
 4. O destino de webhook continua a ser `https://studiomusic.onrender.com/api/webhooks/paddle`, com os quatro eventos já escolhidos.
 
+## Diagnóstico seguro do BNA (antes do cron)
+
+Executar no Shell do serviço Render, com Root Directory `backend`:
+
+```bash
+python paddle_fx.py --check-bna
+```
+
+Este comando é apenas de leitura: consulta o site oficial, valida a data e a taxa USD/AOA e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron se devolver `ok: true` e a taxa/data coincidirem com o quadro oficial do BNA. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
+
 ## Cron separado
 
 Criar um Render Cron Job independente (não executar dentro do servidor web):
