@@ -25,7 +25,7 @@ Executar no Shell do serviço Render, com Root Directory `backend`:
 python paddle_fx.py --check-bna
 ```
 
-Este comando é apenas de leitura: consulta o site oficial, valida a taxa USD/AOA e regista a data/hora de observação em Angola e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron depois de confirmar que a taxa USD/AOA coincide com o quadro oficial do BNA. O campo `rate_date` é a data observada em Angola; `source_published_date` só é preenchido quando a página informa uma data própria. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
+Este comando é apenas de leitura: consulta o site oficial, valida a taxa de referência USD/AOA publicada pelo BNA e regista a data/hora de observação em Angola e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron depois de confirmar que a taxa USD/AOA coincide com o quadro oficial do BNA. O campo `rate_date` é a data observada em Angola; `source_published_date` só é preenchido quando a página informa uma data própria. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
 
 ## Cron separado
 
@@ -41,7 +41,7 @@ O worker só considera renovações previstas entre 30 minutos e 36 horas. O Pad
 
 ## Validação antes de activar
 
-O BNA não disponibiliza nesta implementação uma API pública documentada. O leitor usa a página HTML oficial e falha de forma segura se não conseguir identificar inequivocamente a linha USD e os valores de compra/venda. Quando a página não informa a data de publicação, usa a data/hora local da consulta em Angola, mantendo essa distinção explícita. Os testes automatizados usam HTML controlado; antes de criar/activar o Cron Live, confirmar nos logs que a leitura real do BNA foi aceite e que a taxa/data coincidem com o quadro oficial. Não executar um teste que force uma cobrança real.
+O BNA não disponibiliza nesta implementação uma API pública documentada. O leitor usa a página HTML oficial e falha de forma segura se não conseguir identificar inequivocamente a linha USD e a taxa de referência (ou a coluna de venda, quando publicada). Quando a página não informa a data de publicação, usa a data/hora local da consulta em Angola, mantendo essa distinção explícita. Os testes automatizados usam HTML controlado; antes de criar/activar o Cron Live, confirmar nos logs que a leitura real do BNA foi aceite e que a taxa/data coincidem com o quadro oficial. Não executar um teste que force uma cobrança real.
 
 ## Testes
 
