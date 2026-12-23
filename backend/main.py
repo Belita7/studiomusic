@@ -154,6 +154,7 @@ from database import (
 
 from sales_agent import init_sales_agent_schema, build_sales_agent_router
 from paddle_webhooks import PaddleWebhookError, parse_paddle_event, verify_paddle_signature
+from paddle_fx import ensure_paddle_fx_schema
 # ============================================================
 #2.CONFIGURAÇÃO
 # ============================================================
@@ -3772,7 +3773,7 @@ def create_paddle_checkout(
     user=Depends(get_current_user)
 ):
 
-    if PADDLE_ENV not in {"sandbox", "production"}:
+    if PADDLE_ENV not in {"sandbox", "live", "production"}:
         raise HTTPException(
             status_code=500,
             detail="Ambiente Paddle inválido."
@@ -3927,77 +3928,109 @@ def _process_paddle_event(event: dict):
     try:
         if event_type == "transaction.completed":
             custom_data = event_data.get("custom_data") or {}
-            local_payment_id = custom_data.get("local_payment_id")
             transaction_id = event_data.get("id")
             subscription_id = event_data.get("subscription_id")
             customer_id = event_data.get("customer_id")
-
+            currency = event_data.get("currency_code")
+            totals = (event_data.get("details") or {}).get("totals") or {}
+            subtotal_minor = totals.get("subtotal")
             if (
-                not str(local_payment_id or "").isdigit()
-                or not isinstance(transaction_id, str)
+                not isinstance(transaction_id, str)
                 or not transaction_id.startswith("txn_")
                 or not isinstance(subscription_id, str)
                 or not subscription_id.startswith("sub_")
-            ):
-                raise ValueError("Dados de associação do pagamento Paddle inválidos.")
-
-            payment_id = int(local_payment_id)
-            payment = get_payment_by_id(payment_id)
-            if not payment or payment.get("payment_provider") != "paddle":
-                raise ValueError("Pagamento local Paddle não encontrado.")
-
-            plan = get_plan_by_id(payment["plan_id"])
-            if not plan or not plan.get("is_active"):
-                raise ValueError("Plano associado ao pagamento indisponível.")
-
-            expected_price_id = PADDLE_PRICE_IDS.get(plan.get("code"))
-            item_price_ids = {
-                item.get("price", {}).get("id")
-                for item in (event_data.get("items") or [])
-                if isinstance(item, dict) and isinstance(item.get("price"), dict)
-            }
-            if not expected_price_id or expected_price_id not in item_price_ids:
-                raise ValueError("O preço do evento Paddle não corresponde ao plano local.")
-
-            if (
-                str(custom_data.get("user_id", "")) != str(payment.get("user_id"))
-                or str(custom_data.get("plan_code", "")) != str(plan.get("code"))
-                or event_data.get("currency_code") != "USD"
-                or payment.get("currency") != "USD"
-            ):
-                raise ValueError("Os dados do cliente, plano ou moeda não correspondem.")
-
-            totals = (event_data.get("details") or {}).get("totals") or {}
-            subtotal_minor = totals.get("subtotal")
-            expected_minor = int(Decimal(str(payment.get("amount"))) * 100)
-            if (
-                subtotal_minor is None
+                or currency != "USD"
+                or subtotal_minor is None
                 or not str(subtotal_minor).isdigit()
-                or int(subtotal_minor) != expected_minor
             ):
-                raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
+                raise ValueError("Dados da transacção Paddle inválidos.")
 
-            if payment.get("status") == "confirmed":
-                if payment.get("provider_transaction_id") == transaction_id:
-                    pass
-                elif event_data.get("origin") == "subscription_recurring":
-                    billing_period = event_data.get("billing_period") or {}
-                    period_starts_at = billing_period.get("starts_at") or occurred_at or received_at
-                    period_ends_at = billing_period.get("ends_at")
-                    if not period_ends_at:
-                        raise ValueError("A renovação Paddle não contém o fim do período de facturação.")
-                    record_paddle_renewal(
-                        payment_id,
-                        transaction_id,
-                        subscription_id,
-                        customer_id,
-                        Decimal(str(payment.get("amount"))),
-                        period_starts_at,
-                        period_ends_at,
-                    )
-                else:
-                    raise ValueError("O pagamento já foi confirmado por outra operação.")
-            elif payment.get("status") == "pending":
+            # Renovações são validadas contra a cotação BNA guardada para
+            # aquele período, nunca contra o preço da primeira mensalidade.
+            if event_data.get("origin") == "subscription_recurring":
+                billing_period = event_data.get("billing_period") or {}
+                period_starts_at = paddle_datetime(billing_period.get("starts_at"))
+                period_ends_at = paddle_datetime(billing_period.get("ends_at"))
+                if not period_starts_at or not period_ends_at:
+                    raise ValueError("A renovação não contém o período de facturação completo.")
+
+                with get_connection() as connection:
+                    original = connection.execute("""
+                        SELECT p.id, p.amount, p.plan_id, p.user_id
+                        FROM payments p
+                        INNER JOIN subscriptions s ON s.id = p.subscription_id
+                        WHERE s.provider_subscription_id = ?
+                          AND p.payment_provider = 'paddle'
+                          AND p.status = 'confirmed'
+                        ORDER BY p.id ASC
+                        LIMIT 1
+                        FOR UPDATE OF p
+                    """, (subscription_id,)).fetchone()
+                    quotes = connection.execute("""
+                        SELECT id, amount_usd, billing_period_start
+                        FROM paddle_renewal_quotes
+                        WHERE provider_subscription_id = ?
+                          AND status IN ('prepared', 'applied')
+                        ORDER BY created_at DESC
+                        LIMIT 8
+                    """, (subscription_id,)).fetchall()
+
+                if not original:
+                    raise ValueError("Pagamento inicial da subscrição Paddle não encontrado.")
+                quote = next((
+                    row for row in quotes
+                    if paddle_datetime(row["billing_period_start"]) == period_starts_at
+                ), None)
+                if not quote:
+                    raise ValueError("Não existe cotação BNA preparada para este período de renovação.")
+                expected_minor = int(Decimal(str(quote["amount_usd"])) * 100)
+                if int(subtotal_minor) != expected_minor:
+                    raise ValueError("O valor cobrado pelo Paddle não corresponde à cotação BNA guardada.")
+
+                record_paddle_renewal(
+                    int(original["id"]),
+                    transaction_id,
+                    subscription_id,
+                    customer_id,
+                    Decimal(str(quote["amount_usd"])),
+                    period_starts_at,
+                    period_ends_at,
+                )
+                with get_connection() as connection:
+                    connection.execute("""
+                        UPDATE paddle_renewal_quotes
+                        SET status='paid', updated_at=NOW()
+                        WHERE id=? AND provider_subscription_id=?
+                    """, (quote["id"], subscription_id))
+
+            else:
+                local_payment_id = custom_data.get("local_payment_id")
+                if not str(local_payment_id or "").isdigit():
+                    raise ValueError("Identificador do pagamento inicial inválido.")
+                payment_id = int(local_payment_id)
+                payment = get_payment_by_id(payment_id)
+                if not payment or payment.get("payment_provider") != "paddle":
+                    raise ValueError("Pagamento local Paddle não encontrado.")
+                plan = get_plan_by_id(payment["plan_id"])
+                if not plan or not plan.get("is_active"):
+                    raise ValueError("Plano associado ao pagamento indisponível.")
+                expected_price_id = PADDLE_PRICE_IDS.get(plan.get("code"))
+                item_price_ids = {
+                    item.get("price", {}).get("id")
+                    for item in (event_data.get("items") or [])
+                    if isinstance(item, dict) and isinstance(item.get("price"), dict)
+                }
+                if not expected_price_id or expected_price_id not in item_price_ids:
+                    raise ValueError("O preço do evento Paddle não corresponde ao plano local.")
+                if (
+                    str(custom_data.get("user_id", "")) != str(payment.get("user_id"))
+                    or str(custom_data.get("plan_code", "")) != str(plan.get("code"))
+                    or payment.get("currency") != "USD"
+                ):
+                    raise ValueError("Os dados do cliente, plano ou moeda não correspondem.")
+                expected_minor = int(Decimal(str(payment.get("amount"))) * 100)
+                if int(subtotal_minor) != expected_minor:
+                    raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
                 confirmation = confirm_payment_and_activate_subscription(
                     payment_id,
                     payment_provider="paddle",
@@ -4009,8 +4042,6 @@ def _process_paddle_event(event: dict):
                     refreshed = get_payment_by_id(payment_id)
                     if not refreshed or refreshed.get("provider_transaction_id") != transaction_id:
                         raise RuntimeError("Não foi possível confirmar o pagamento Paddle.")
-            else:
-                raise ValueError("O estado actual do pagamento não permite confirmação.")
 
         elif event_type in {
             "subscription.created",
@@ -4032,12 +4063,9 @@ def _process_paddle_event(event: dict):
                 if local_status:
                     current_period = event_data.get("current_billing_period") or {}
                     scheduled_change = event_data.get("scheduled_change") or {}
-                    cancel_at_period_end = 1 if (
-                        scheduled_change.get("action") == "cancel"
-                    ) else 0
+                    cancel_at_period_end = 1 if scheduled_change.get("action") == "cancel" else 0
                     with get_connection() as connection:
-                        cursor = connection.cursor()
-                        cursor.execute("""
+                        connection.execute("""
                             UPDATE subscriptions
                             SET status = ?,
                                 expires_at = COALESCE(?, expires_at),
@@ -4048,18 +4076,14 @@ def _process_paddle_event(event: dict):
                               AND provider_subscription_id = ?
                               AND (updated_at IS NULL OR updated_at <= ?)
                         """, (
-                            local_status,
-                            current_period.get("ends_at"),
-                            current_period.get("ends_at"),
-                            cancel_at_period_end,
-                            occurred_at or received_at,
-                            subscription_id,
+                            local_status, current_period.get("ends_at"),
+                            current_period.get("ends_at"), cancel_at_period_end,
+                            occurred_at or received_at, subscription_id,
                             occurred_at or received_at,
                         ))
 
-        # Tipos não utilizados são registados sem alterar permissões.
         with get_connection() as connection:
-            connection.cursor().execute("""
+            connection.execute("""
                 UPDATE paddle_webhook_events
                 SET processing_status = 'processed',
                     processed_at = ?,
@@ -4070,7 +4094,7 @@ def _process_paddle_event(event: dict):
     except Exception as exc:
         logger.exception("Falha ao processar webhook Paddle %s (%s).", event_id, event_type)
         with get_connection() as connection:
-            connection.cursor().execute("""
+            connection.execute("""
                 UPDATE paddle_webhook_events
                 SET processing_status = 'failed',
                     error_message = ?,
@@ -7476,6 +7500,7 @@ async def startup_event():
     create_indexes()
     initialize_default_plans()
     migrate_international_billing()
+    ensure_paddle_fx_schema(get_connection)
     ensure_bitpay_webhook_table()
     init_artist_portal_schema()
     init_africa_promo_schema()
