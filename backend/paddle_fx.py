@@ -325,7 +325,7 @@ def run_daily_paddle_fx_job(get_connection) -> dict:
               AND s.provider_subscription_id IS NOT NULL
               AND s.status='active'
               AND COALESCE(s.cancel_at_period_end, 0)=0
-              AND (s.next_billing_at IS NULL OR s.next_billing_at::timestamptz <= NOW() + INTERVAL '36 hours')
+              AND (NULLIF(BTRIM(s.next_billing_at), '') IS NULL OR NULLIF(BTRIM(s.next_billing_at), '')::timestamptz <= NOW() + INTERVAL '36 hours')
               AND p.code IN ('starter','basic','premium')
             ORDER BY s.next_billing_at
         """).fetchall()
