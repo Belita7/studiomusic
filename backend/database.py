@@ -3070,6 +3070,105 @@ def confirm_payment_and_activate_subscription(
             "reviewed_by": reviewed_by,
         }
 
+def record_paddle_renewal(
+    original_payment_id: int,
+    provider_transaction_id: str,
+    provider_subscription_id: str,
+    provider_customer_id: Optional[str],
+    amount: Decimal,
+    period_starts_at: str,
+    period_ends_at: str,
+):
+    """Regista uma renovação Paddle, prolonga a subscrição e cria novo lote de créditos."""
+    now_text = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        original = cursor.execute("""
+            SELECT payments.*, subscriptions.provider_subscription_id
+            FROM payments
+            INNER JOIN subscriptions ON subscriptions.id = payments.subscription_id
+            WHERE payments.id = ?
+              AND payments.payment_provider = 'paddle'
+              AND payments.status = 'confirmed'
+            FOR UPDATE OF payments, subscriptions
+        """, (original_payment_id,)).fetchone()
+        if original is None:
+            raise ValueError("Pagamento original Paddle não encontrado.")
+        if original["provider_subscription_id"] != provider_subscription_id:
+            raise ValueError("A renovação não pertence à subscrição original.")
+
+        existing = cursor.execute("""
+            SELECT id, subscription_id
+            FROM payments
+            WHERE payment_provider = 'paddle'
+              AND provider_transaction_id = ?
+        """, (provider_transaction_id,)).fetchone()
+        if existing:
+            if existing["subscription_id"] != original["subscription_id"]:
+                raise ValueError("A transacção Paddle já está associada a outra subscrição.")
+            return {
+                "payment_id": int(existing["id"]),
+                "subscription_id": int(original["subscription_id"]),
+                "duplicate": True,
+            }
+
+        cursor.execute("""
+            INSERT INTO payments (
+                user_id, plan_id, amount, currency, payment_method,
+                payment_provider, transaction_reference, provider_transaction_id,
+                status, subscription_id, created_at, updated_at,
+                confirmed_at, verification_source, verified_at
+            )
+            VALUES (?, ?, ?, 'USD', 'card', 'paddle', ?, ?, 'confirmed',
+                    ?, ?, ?, ?, 'provider_webhook', ?)
+        """, (
+            original["user_id"],
+            original["plan_id"],
+            amount,
+            "paddle_renewal_" + provider_transaction_id,
+            provider_transaction_id,
+            original["subscription_id"],
+            now_text,
+            now_text,
+            now_text,
+            now_text,
+        ))
+        renewal_payment_id = cursor.lastrowid
+
+        cursor.execute("""
+            UPDATE subscriptions
+            SET status = 'active',
+                expires_at = ?,
+                next_billing_at = ?,
+                updated_at = ?
+            WHERE id = ?
+              AND billing_provider = 'paddle'
+              AND provider_subscription_id = ?
+        """, (
+            period_ends_at,
+            period_ends_at,
+            now_text,
+            original["subscription_id"],
+            provider_subscription_id,
+        ))
+        if cursor.rowcount != 1:
+            raise RuntimeError("Não foi possível prolongar a subscrição Paddle.")
+
+        activate_payment_credits(
+            connection,
+            renewal_payment_id,
+            int(original["subscription_id"]),
+            period_starts_at,
+            period_ends_at,
+            now_text,
+        )
+        return {
+            "payment_id": int(renewal_payment_id),
+            "subscription_id": int(original["subscription_id"]),
+            "duplicate": False,
+        }
+
+
 # ============================================================
 # ESTATÍSTICAS DO PERFIL DO UTILIZADOR
 # ============================================================
