@@ -3945,7 +3945,7 @@ def _process_paddle_event(event: dict):
             ):
                 raise ValueError("Dados da transacção Paddle inválidos.")
 
-            # Renovações são validadas contra a cotação BNA guardada para
+            # Renovações são validadas contra a cotação do Standard Bank guardada para
             # aquele período, nunca contra o preço da primeira mensalidade.
             if event_data.get("origin") == "subscription_recurring":
                 billing_period = event_data.get("billing_period") or {}
@@ -3982,10 +3982,10 @@ def _process_paddle_event(event: dict):
                     if paddle_datetime(row["billing_period_start"]) == period_starts_at
                 ), None)
                 if not quote:
-                    raise ValueError("Não existe cotação BNA preparada para este período de renovação.")
+                    raise ValueError("Não existe cotação do Standard Bank preparada para este período de renovação.")
                 expected_minor = int(Decimal(str(quote["amount_usd"])) * 100)
                 if int(subtotal_minor) != expected_minor:
-                    raise ValueError("O valor cobrado pelo Paddle não corresponde à cotação BNA guardada.")
+                    raise ValueError("O valor cobrado pelo Paddle não corresponde à cotação do Standard Bank guardada.")
 
                 record_paddle_renewal(
                     int(original["id"]),
