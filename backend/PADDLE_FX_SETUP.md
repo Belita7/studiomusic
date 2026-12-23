@@ -1,13 +1,21 @@
-# Paddle — renovação mensal com taxa BNA observada diariamente
+# Paddle — renovação com taxa diária do Standard Bank Angola
+
+## Fonte cambial
+
+- Fonte: página oficial de taxas de câmbio do Standard Bank Angola.
+- URL: https://www.standardbank.co.ao/angola/pt/particulares
+- Par: USD/AOA.
+- Referência usada para calcular o valor em USD: coluna **Sell/Venda** (quanto custa comprar USD em AOA).
+- A página informa que as taxas são indicativas e podem variar durante o dia. Não são uma garantia de conversão ou liquidação efectiva.
+- O leitor exige uma única linha USD/AOA, valores de compra e venda, e data/hora da cotação. Usa o último valor da linha como Sell/Venda e rejeita páginas ambíguas ou cotações com mais de 72 horas.
 
 ## O que foi acrescentado
 
-- Leitura diária da página oficial do BNA (`https://www.bna.ao/`) e extracção da taxa USD/AOA.
-- Validação da unicidade da linha USD e dos valores de compra/venda. Se o BNA publicar uma data, ela fica registada separadamente; se não publicar, a cotação recebe a data e hora da observação em Angola (`Africa/Luanda`). A data observada nunca é apresentada como data oficial de publicação.
-- Histórico diário em `paddle_fx_rates`, incluindo `observed_at` e `source_published_date` (quando disponível).
-- Cotação por subscrição/período em `paddle_renewal_quotes`, guardando AOA, taxa, data BNA e USD.
+- Leitura da página do Standard Bank Angola e extracção da taxa USD/AOA de venda.
+- Histórico diário em `paddle_fx_rates`, incluindo taxa, URL, data da cotação e hora em que foi observada.
+- Cotação por subscrição/período em `paddle_renewal_quotes`, guardando AOA, taxa, data e USD.
 - Actualização Paddle com `proration_billing_mode=do_not_bill`; o worker lê primeiro a subscrição e só altera se encontrar exactamente um item recorrente identificável. Se houver mais itens, recusa a alteração para não remover produtos ou add-ons.
-- Renovação confirmada pelo webhook validada contra a cotação guardada para o período, não contra o preço da primeira mensalidade.
+- Renovação confirmada pelo webhook validada contra a cotação guardada para aquele período, nunca contra o preço da primeira mensalidade.
 - `PADDLE_ENV=live` passa a ser aceite no checkout e na API Paddle.
 
 ## Configuração no Render
@@ -16,16 +24,17 @@
 2. Para a conta Live, definir `PADDLE_ENV=live`.
 3. A chave `PADDLE_API_KEY` precisa da permissão `subscription.write`. Não colocar a chave no frontend.
 4. O destino de webhook continua a ser `https://studiomusic.onrender.com/api/webhooks/paddle`, com os quatro eventos já escolhidos.
+5. Opcionalmente definir `STANDARD_BANK_RATES_URL`; por omissão é usada a página oficial indicada acima.
 
-## Diagnóstico seguro do BNA (antes do cron)
+## Diagnóstico seguro (antes do cron)
 
 Executar no Shell do serviço Render, com Root Directory `backend`:
 
 ```bash
-python paddle_fx.py --check-bna
+python paddle_fx.py --check-standard-bank
 ```
 
-Este comando é apenas de leitura: consulta o site oficial, valida a taxa de referência USD/AOA publicada pelo BNA e regista a data/hora de observação em Angola e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron depois de confirmar que a taxa USD/AOA coincide com o quadro oficial do BNA. O campo `rate_date` é a data observada em Angola; `source_published_date` só é preenchido quando a página informa uma data própria. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
+Este comando é apenas de leitura: consulta a página do Standard Bank, valida a linha USD/AOA e imprime a taxa de venda, a data/hora da cotação e a hora da consulta. Não liga à base de dados, não cria cotações e não chama a API Paddle. A taxa deve ser comparada visualmente com a página oficial antes de activar o cron.
 
 ## Cron separado
 
@@ -37,11 +46,7 @@ Criar um Render Cron Job independente (não executar dentro do servidor web):
 - **Schedule:** uma vez por dia, por exemplo `30 3 * * *` (UTC)
 - **Environment:** mesmas variáveis privadas do serviço backend, especialmente `DATABASE_URL`, `PADDLE_ENV` e `PADDLE_API_KEY`.
 
-O worker só considera renovações previstas entre 30 minutos e 36 horas. O Paddle não é alterado se a leitura do BNA falhar, os valores forem ambíguos ou a subscrição não cumprir os critérios de segurança. A data de observação documenta quando a cotação foi consultada; não comprova quando o BNA a publicou.
-
-## Validação antes de activar
-
-O BNA não disponibiliza nesta implementação uma API pública documentada. O leitor usa a página HTML oficial e falha de forma segura se não conseguir identificar inequivocamente a linha USD e a taxa de referência (ou a coluna de venda, quando publicada). Quando a página não informa a data de publicação, usa a data/hora local da consulta em Angola, mantendo essa distinção explícita. Os testes automatizados usam HTML controlado; antes de criar/activar o Cron Live, confirmar nos logs que a leitura real do BNA foi aceite e que a taxa/data coincidem com o quadro oficial. Não executar um teste que force uma cobrança real.
+O worker só considera renovações previstas entre 30 minutos e 36 horas. Não altera o Paddle se a leitura falhar, a cotação estiver desactualizada/ambígua ou a subscrição não cumprir os critérios de segurança. Não executar um teste que force uma cobrança real.
 
 ## Testes
 
