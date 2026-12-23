@@ -89,86 +89,44 @@ def _decimal_candidates(text: str) -> list[Decimal]:
     return values
 
 
-def _bank_rate_values(text: str) -> list[Decimal]:
-    """Read decimal FX values only; ignore dates and clock components."""
-    values = []
-    for raw in re.findall(r"(?<![\w])\d{1,4}[.,]\d{1,4}(?![\w])", text):
-        try:
-            value = Decimal(raw.replace(",", "."))
-        except Exception:
-            continue
-        if MIN_RATE <= value <= MAX_RATE:
-            values.append(value)
-    return values
-
-
-def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dict:
-    """Extract the USD/AOA selling rate and source timestamp from Standard Bank."""
-    parser = _PageText()
-    parser.feed(html)
-    page_text = " ".join(parser.parts)
-    matching_rows = list(dict.fromkeys(
-        row for row in parser.rows
-        if re.search(r"USD\s*/\s*AOA|Dollar\s+US|D[oó]lar\s+US", row, re.I)
-    ))
-
-    rate_value = None
-    timestamp_text = None
-    if len(matching_rows) == 1:
-        row = matching_rows[0]
-        values = _bank_rate_values(row)
-        timestamp_match = re.search(
-            r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
-            row,
-        )
-        if len(values) >= 2 and timestamp_match:
-            rate_value = values[-1]
-            timestamp_text = f"{timestamp_match.group(1)} {timestamp_match.group(2)}"
-    elif len(matching_rows) > 1:
-        raise ValueError("A página do Standard Bank contém várias linhas USD/AOA.")
-
-    # Some Standard Bank pages render the FX widget outside HTML table rows.
-    # The personal-banking page exposes its sell quote as:
-    # USD/AOA 964.445 2026-12-22 (08:10:02)
-    if rate_value is None:
-        single_quote = re.search(
-            r"USD\s*/\s*AOA\s+([0-9]{2,4}[.,][0-9]{1,4})\s+"
-            r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
-            page_text,
-            re.I,
-        )
-        if single_quote:
-            rate_value = Decimal(single_quote.group(1).replace(",", "."))
-            timestamp_text = f"{single_quote.group(2)} {single_quote.group(3)}"
-
-    if rate_value is None or timestamp_text is None:
-        # Fail closed; include no page contents in the exception/log output.
-        raise ValueError("A página do Standard Bank não expôs uma cotação USD/AOA de venda com data/hora.")
-
+def parse_standard_bank_usd_rate(payload, source_url: str = STANDARD_BANK_URL) -> dict:
+    """Extract the Standard Bank USD/AOA selling offer from its official JSON feed."""
+    if not isinstance(payload, list):
+        raise ValueError("O feed cambial do Standard Bank não devolveu uma lista.")
+    usd_rows = [
+        row for row in payload
+        if isinstance(row, dict) and str(row.get("currency", "")).upper() == "USD"
+    ]
+    if len(usd_rows) != 1:
+        raise ValueError("O feed do Standard Bank não contém uma única linha USD.")
+    row = usd_rows[0]
     try:
-        bank_timestamp = datetime.strptime(
-            timestamp_text, "%Y-%m-%d %H:%M:%S"
-        ).replace(tzinfo=ZoneInfo("Africa/Luanda"))
-    except ValueError as exc:
-        raise ValueError("Data/hora da cotação do Standard Bank inválida.") from exc
-
+        bid = Decimal(str(row["bid"]))
+        offer = Decimal(str(row["offer"]))
+        quote_date = datetime.strptime(str(row["date"]), "%Y-%m-%d").date()
+        quote_time = datetime.strptime(str(row["time"]), "%H:%M:%S").time()
+    except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
+        raise ValueError("A linha USD do feed Standard Bank está incompleta ou inválida.") from exc
+    if not (MIN_RATE <= bid <= MAX_RATE and MIN_RATE <= offer <= MAX_RATE):
+        raise ValueError("As taxas USD/AOA do Standard Bank estão fora dos limites permitidos.")
+    bank_timestamp = datetime.combine(
+        quote_date, quote_time, tzinfo=ZoneInfo("Africa/Luanda")
+    )
     now = datetime.now(ZoneInfo("Africa/Luanda"))
     age_hours = (now - bank_timestamp).total_seconds() / 3600
     if age_hours < -1 or age_hours > MAX_RATE_AGE_HOURS:
         raise ValueError("A cotação USD/AOA do Standard Bank está desactualizada ou tem data futura.")
-
-    rate = rate_value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-    if rate < MIN_RATE or rate > MAX_RATE:
-        raise ValueError("A taxa USD/AOA do Standard Bank está fora dos limites permitidos.")
     return {
         "currency": "USD",
-        "rate_aoa": rate,
-        "rate_date": bank_timestamp.date().isoformat(),
-        "source_published_date": bank_timestamp.date().isoformat(),
-        "observed_at": now.isoformat(),
+        "rate_aoa": offer.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+        "bid_aoa": bid.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+        "offer_aoa": offer.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+        "rate_date": quote_date.isoformat(),
+        "source_published_date": quote_date.isoformat(),
         "source_rate_timestamp": bank_timestamp.isoformat(),
+        "observed_at": now.isoformat(),
         "date_basis": "standard_bank_timestamp",
-        "source_url": STANDARD_BANK_URL,
+        "source_url": source_url,
     }
 
 
@@ -181,7 +139,7 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
     page.raise_for_status()
     match = re.search(r'(/file_source/[^"]+\.json)', page.text, re.I)
     if not match:
-        raise ValueError("A página do Standard Bank não publicou o endereço do ficheiro de taxas.")
+        raise ValueError("A página do Standard Bank não publicou o endereço do feed cambial.")
     data_url = urljoin(STANDARD_BANK_URL, match.group(1))
     response = session.get(
         data_url,
@@ -189,20 +147,11 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
         timeout=(8, 20),
     )
     response.raise_for_status()
-    payload = response.json()
-    if isinstance(payload, dict):
-        keys = list(payload.keys())
-        sample = payload
-    elif isinstance(payload, list):
-        keys = ["<list>"]
-        sample = payload[:2]
-    else:
-        keys = [type(payload).__name__]
-        sample = str(payload)[:500]
-    raise ValueError(
-        f"Diagnóstico JSON Standard Bank: url={data_url!r}, keys={keys!r}, "
-        f"sample={str(sample)[:1800]!r}"
-    )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ValueError("O feed cambial do Standard Bank não devolveu JSON válido.") from exc
+    return parse_standard_bank_usd_rate(payload, source_url=data_url)
 
 
 def ensure_paddle_fx_schema(get_connection):
@@ -220,6 +169,7 @@ def ensure_paddle_fx_schema(get_connection):
         """)
         connection.execute("ALTER TABLE paddle_fx_rates ADD COLUMN IF NOT EXISTS observed_at TIMESTAMPTZ")
         connection.execute("ALTER TABLE paddle_fx_rates ADD COLUMN IF NOT EXISTS source_published_date DATE")
+        connection.execute("ALTER TABLE paddle_fx_rates ADD COLUMN IF NOT EXISTS source_rate_timestamp TIMESTAMPTZ")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paddle_renewal_quotes (
                 id BIGSERIAL PRIMARY KEY,
@@ -248,16 +198,18 @@ def ensure_paddle_fx_schema(get_connection):
 def save_standard_bank_rate(get_connection, quote: dict) -> None:
     with get_connection() as connection:
         connection.execute("""
-            INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url, observed_at, source_published_date)
-            VALUES (?, 'USD', ?, ?, ?, ?)
+            INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url, observed_at, source_published_date, source_rate_timestamp)
+            VALUES (?, 'USD', ?, ?, ?, ?, ?)
             ON CONFLICT (rate_date) DO UPDATE
             SET rate_aoa = EXCLUDED.rate_aoa,
                 source_url = EXCLUDED.source_url,
                 observed_at = EXCLUDED.observed_at,
                 source_published_date = EXCLUDED.source_published_date,
+                source_rate_timestamp = EXCLUDED.source_rate_timestamp,
                 fetched_at = NOW()
         """, (quote["rate_date"], str(quote["rate_aoa"]), quote["source_url"],
-              quote.get("observed_at"), quote.get("source_published_date")))
+              quote.get("observed_at"), quote.get("source_published_date"),
+              quote.get("source_rate_timestamp")))
 
 
 def amount_usd_for_plan(amount_aoa: Decimal, rate_aoa: Decimal) -> Decimal:
@@ -455,6 +407,7 @@ if __name__ == "__main__":
             "source_published_date": quote.get("source_published_date"),
             "observed_at": quote.get("observed_at"),
             "date_basis": quote.get("date_basis"),
+            "source_rate_timestamp": quote.get("source_rate_timestamp"),
             "mode": "read-only",
         }, ensure_ascii=False))
     else:
