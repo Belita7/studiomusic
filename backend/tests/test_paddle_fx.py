@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -9,6 +9,7 @@ from paddle_fx import (
     amount_usd_for_plan,
     _next_period_end,
     update_subscription_for_next_period,
+    fetch_standard_bank_usd_rate,
 )
 
 
@@ -26,6 +27,37 @@ class PaddleFxTests(unittest.TestCase):
             }
         ]
         return rows + (extra_rows or [])
+
+    def test_fetch_reads_official_json_feed_directly(self):
+        payload = self._payload()
+        response = Mock()
+        response.json.return_value = payload
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        feed_url = "https://www.standardbank.co.ao/file_source/Market-Data-Files/FXRates/AngolaFXRates.json"
+
+        with patch("paddle_fx.STANDARD_BANK_URL", feed_url):
+            quote = fetch_standard_bank_usd_rate(session=session)
+
+        session.get.assert_called_once_with(
+            feed_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; StudioMusic.AI/1.0; FX rate reader)", "Accept": "application/json"},
+            timeout=(8, 20),
+        )
+        self.assertEqual(quote["rate_aoa"], Decimal("964.445"))
+        self.assertEqual(quote["source_url"], feed_url)
+
+    def test_fetch_rejects_invalid_json_response(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.side_effect = ValueError("invalid json")
+        session = Mock()
+        session.get.return_value = response
+        with patch("paddle_fx.STANDARD_BANK_URL", "https://www.standardbank.co.ao/file_source/Market-Data-Files/FXRates/AngolaFXRates.json"):
+            with self.assertRaisesRegex(ValueError, "JSON válido"):
+                fetch_standard_bank_usd_rate(session=session)
+        session.get.assert_called_once()
 
     def test_parse_standard_bank_sell_offer_and_timestamp(self):
         quote = parse_standard_bank_usd_rate(self._payload())
