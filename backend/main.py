@@ -3823,6 +3823,12 @@ def create_paddle_checkout(
 
             cursor = connection.cursor()
 
+            # Serializar checkouts concorrentes do mesmo plano.
+            cursor.execute(
+                "SELECT id FROM plans WHERE id = ? AND is_active = 1 FOR UPDATE",
+                (plan["id"],)
+            )
+
             pending_payment = cursor.execute("""
                 SELECT id
                 FROM payments
