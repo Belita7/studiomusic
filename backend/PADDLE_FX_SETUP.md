@@ -6,7 +6,7 @@
 - Validação de data, intervalo plausível e unicidade da linha USD. Uma taxa ausente, ambígua ou com mais de um dia não é usada.
 - Histórico diário em `paddle_fx_rates`.
 - Cotação por subscrição/período em `paddle_renewal_quotes`, guardando AOA, taxa, data BNA e USD.
-- Actualização Paddle com `proration_billing_mode=do_not_bill`; o worker lê primeiro a subscrição e preserva todos os itens. Por segurança, só altera subscrições com exactamente um item recorrente identificável.
+- Actualização Paddle com `proration_billing_mode=do_not_bill`; o worker lê primeiro a subscrição e só altera se encontrar exactamente um item recorrente identificável. Se houver mais itens, recusa a alteração para não remover produtos ou add-ons.
 - Renovação confirmada pelo webhook validada contra a cotação guardada para o período, não contra o preço da primeira mensalidade.
 - `PADDLE_ENV=live` passa a ser aceite no checkout e na API Paddle.
 
