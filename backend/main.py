@@ -3967,7 +3967,7 @@ def _process_paddle_event(event: dict):
                         FOR UPDATE OF p
                     """, (subscription_id,)).fetchone()
                     quotes = connection.execute("""
-                        SELECT id, amount_usd, billing_period_start
+                        SELECT id, amount_usd, billing_period_start, billing_period_end
                         FROM paddle_renewal_quotes
                         WHERE provider_subscription_id = ?
                           AND status IN ('prepared', 'applied')
@@ -3980,9 +3980,10 @@ def _process_paddle_event(event: dict):
                 quote = next((
                     row for row in quotes
                     if paddle_datetime(row["billing_period_start"]) == period_starts_at
+                    and paddle_datetime(row["billing_period_end"]) == period_ends_at
                 ), None)
                 if not quote:
-                    raise ValueError("Não existe cotação do Standard Bank preparada para este período de renovação.")
+                    raise ValueError("Não existe cotação do Standard Bank preparada para este período exacto de renovação.")
                 expected_minor = int(Decimal(str(quote["amount_usd"])) * 100)
                 if int(subtotal_minor) != expected_minor:
                     raise ValueError("O valor cobrado pelo Paddle não corresponde à cotação do Standard Bank guardada.")
