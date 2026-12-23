@@ -2650,6 +2650,23 @@ def create_payment(
         if cursor.fetchone() is None:
             raise ValueError("Plano inexistente ou indisponível.")
 
+        # Um utilizador só pode manter um pedido pendente por plano.
+        # A regra é comum aos pagamentos manuais e ao checkout BitPay.
+        pending_payment = cursor.execute("""
+            SELECT id
+            FROM payments
+            WHERE user_id = ?
+              AND plan_id = ?
+              AND status = 'pending'
+            ORDER BY id ASC
+            LIMIT 1
+        """, (user_id, plan_id)).fetchone()
+        if pending_payment:
+            raise ValueError(
+                "Já existe um pagamento pendente para este plano. "
+                "Conclua ou aguarde a análise do pedido existente antes de criar outro."
+            )
+
         normalized_reference = (
             re.sub(r"[^A-Za-z0-9]", "", transaction_reference.strip()).upper()
             if transaction_reference else None
