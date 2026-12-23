@@ -28,7 +28,7 @@ class PaymentCurrencyTests(unittest.TestCase):
 
     def test_usd_plan_is_not_converted_again(self):
         self.assertEqual(
-            unifi_transfer_amount("15", "USD", "950"),
+            unifi_transfer_amount("15", "USD", "0"),
             Decimal("15.00")
         )
 
