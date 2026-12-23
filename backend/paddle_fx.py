@@ -41,7 +41,7 @@ def parse_standard_bank_usd_rate(payload, source_url: str = STANDARD_BANK_URL) -
         quote_time = datetime.strptime(str(row["time"]), "%H:%M:%S").time()
     except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
         raise ValueError("A linha USD do feed Standard Bank está incompleta ou inválida.") from exc
-    if not (MIN_RATE <= bid <= MAX_RATE and MIN_RATE <= offer <= MAX_RATE):
+    if not bid.is_finite() or not offer.is_finite() or not (MIN_RATE <= bid <= MAX_RATE and MIN_RATE <= offer <= MAX_RATE):
         raise ValueError("As taxas USD/AOA do Standard Bank estão fora dos limites permitidos.")
     bank_timestamp = datetime.combine(
         quote_date, quote_time, tzinfo=ZoneInfo("Africa/Luanda")
