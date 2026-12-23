@@ -240,16 +240,15 @@ def update_subscription_for_next_period(
     live = _paddle_request("GET", f"/subscriptions/{subscription_id}")
     if live.get("status") != "active":
         return {"skipped": True, "reason": "subscrição Paddle não está activa"}
-    period = live.get("current_billing_period") or {}
-    period_start = live.get("next_billed_at") or next_billed_at
-    # A monthly subscription's new period starts at next_billed_at.
-    # Paddle's transaction webhook supplies the authoritative period end.
-    period_start_dt = datetime.fromisoformat(str(period_start).replace("Z", "+00:00"))
-    billing_cycle = (items[0].get("price") or {}).get("billing_cycle") or {"interval": "month", "frequency": 1}
-    period_end = _next_period_end(period_start_dt, billing_cycle).isoformat()
     items = live.get("items") or []
     if len(items) != 1 or not items[0].get("price", {}).get("product_id"):
         raise ValueError("A subscrição não tem exactamente um item recorrente identificável; alteração recusada.")
+    period_start = live.get("next_billed_at") or next_billed_at
+    # A renewed period starts at next_billed_at; the cycle from the current
+    # Paddle price determines its exact end date.
+    period_start_dt = datetime.fromisoformat(str(period_start).replace("Z", "+00:00"))
+    billing_cycle = (items[0].get("price") or {}).get("billing_cycle") or {"interval": "month", "frequency": 1}
+    period_end = _next_period_end(period_start_dt, billing_cycle).isoformat()
 
     amount_aoa = Decimal(str(plan["price"]))
     rate_aoa = Decimal(str(rate["rate_aoa"]))
@@ -264,7 +263,7 @@ def update_subscription_for_next_period(
                 "description": f"StudioMusic.AI {plan['code']} — renovação",
                 "product_id": product_id,
                 "billing_cycle": item["price"].get("billing_cycle") or {"interval": "month", "frequency": 1},
-                "tax_mode": item["price"].get("tax_mode", "account_setting"),
+                "tax_mode": item["price"].get("tax_mode") or "account_setting",
                 "unit_price": {"amount": str(int(amount_usd * 100)), "currency_code": "USD"},
             },
         }],
