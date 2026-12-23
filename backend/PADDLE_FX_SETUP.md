@@ -1,10 +1,10 @@
-# Paddle — renovação mensal com taxa oficial do BNA
+# Paddle — renovação mensal com taxa BNA observada diariamente
 
 ## O que foi acrescentado
 
 - Leitura diária da página oficial do BNA (`https://www.bna.ao/`) e extracção da taxa USD/AOA.
-- Validação de data, intervalo plausível e unicidade da linha USD. Uma taxa ausente, ambígua ou com mais de um dia não é usada.
-- Histórico diário em `paddle_fx_rates`.
+- Validação da unicidade da linha USD e dos valores de compra/venda. Se o BNA publicar uma data, ela fica registada separadamente; se não publicar, a cotação recebe a data e hora da observação em Angola (`Africa/Luanda`). A data observada nunca é apresentada como data oficial de publicação.
+- Histórico diário em `paddle_fx_rates`, incluindo `observed_at` e `source_published_date` (quando disponível).
 - Cotação por subscrição/período em `paddle_renewal_quotes`, guardando AOA, taxa, data BNA e USD.
 - Actualização Paddle com `proration_billing_mode=do_not_bill`; o worker lê primeiro a subscrição e só altera se encontrar exactamente um item recorrente identificável. Se houver mais itens, recusa a alteração para não remover produtos ou add-ons.
 - Renovação confirmada pelo webhook validada contra a cotação guardada para o período, não contra o preço da primeira mensalidade.
@@ -25,7 +25,7 @@ Executar no Shell do serviço Render, com Root Directory `backend`:
 python paddle_fx.py --check-bna
 ```
 
-Este comando é apenas de leitura: consulta o site oficial, valida a data e a taxa USD/AOA e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron se devolver `ok: true` e a taxa/data coincidirem com o quadro oficial do BNA. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
+Este comando é apenas de leitura: consulta o site oficial, valida a taxa USD/AOA e regista a data/hora de observação em Angola e imprime o resultado. Não liga à base de dados, não cria cotações e não chama a API Paddle. Só avançar para o cron depois de confirmar que a taxa USD/AOA coincide com o quadro oficial do BNA. O campo `rate_date` é a data observada em Angola; `source_published_date` só é preenchido quando a página informa uma data própria. Se falhar, não activar o cron; recolher a mensagem de erro e ajustar o parser à estrutura real publicada pelo BNA.
 
 ## Cron separado
 
@@ -37,11 +37,11 @@ Criar um Render Cron Job independente (não executar dentro do servidor web):
 - **Schedule:** uma vez por dia, por exemplo `30 3 * * *` (UTC)
 - **Environment:** mesmas variáveis privadas do serviço backend, especialmente `DATABASE_URL`, `PADDLE_ENV` e `PADDLE_API_KEY`.
 
-O worker só considera renovações previstas entre 30 minutos e 36 horas. O Paddle não é alterado se a leitura do BNA falhar, a taxa estiver desactualizada ou a subscrição não cumprir os critérios de segurança.
+O worker só considera renovações previstas entre 30 minutos e 36 horas. O Paddle não é alterado se a leitura do BNA falhar, os valores forem ambíguos ou a subscrição não cumprir os critérios de segurança. A data de observação documenta quando a cotação foi consultada; não comprova quando o BNA a publicou.
 
 ## Validação antes de activar
 
-O BNA não disponibiliza nesta implementação uma API pública documentada. O leitor usa a página HTML oficial e falha de forma segura se a sua estrutura não permitir identificar inequivocamente a data e a taxa USD. Os testes automatizados usam HTML controlado; antes de criar/activar o Cron Live, confirmar nos logs que a leitura real do BNA foi aceite e que a taxa/data coincidem com o quadro oficial. Não executar um teste que force uma cobrança real.
+O BNA não disponibiliza nesta implementação uma API pública documentada. O leitor usa a página HTML oficial e falha de forma segura se não conseguir identificar inequivocamente a linha USD e os valores de compra/venda. Quando a página não informa a data de publicação, usa a data/hora local da consulta em Angola, mantendo essa distinção explícita. Os testes automatizados usam HTML controlado; antes de criar/activar o Cron Live, confirmar nos logs que a leitura real do BNA foi aceite e que a taxa/data coincidem com o quadro oficial. Não executar um teste que force uma cobrança real.
 
 ## Testes
 
