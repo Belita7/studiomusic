@@ -3823,6 +3823,24 @@ def create_paddle_checkout(
 
             cursor = connection.cursor()
 
+            pending_payment = cursor.execute("""
+                SELECT id
+                FROM payments
+                WHERE user_id = ?
+                  AND plan_id = ?
+                  AND status = 'pending'
+                ORDER BY id ASC
+                LIMIT 1
+            """, (user["id"], plan["id"])).fetchone()
+            if pending_payment:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Já existe um pagamento pendente para este plano. "
+                        "Conclua ou aguarde a análise do pedido existente antes de criar outro."
+                    )
+                )
+
             cursor.execute("""
                 INSERT INTO payments (
                     user_id,
@@ -3850,6 +3868,9 @@ def create_paddle_checkout(
             payment_id = cursor.lastrowid
 
             connection.commit()
+
+    except HTTPException:
+        raise
 
     except Exception:
 
