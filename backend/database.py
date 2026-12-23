@@ -22,6 +22,7 @@ import re
 import secrets
 from pathlib import Path
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 import psycopg2
