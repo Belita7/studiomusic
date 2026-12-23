@@ -4113,6 +4113,9 @@ async def paddle_webhook(request: Request, background_tasks: BackgroundTasks):
                     should_queue = False
                 if not should_queue:
                     return {"success": True, "duplicate": True, "processing": True}
+            elif status != "processed":
+                # Reprocess events previously marked failed.
+                should_queue = True
             if should_queue:
                 cursor.execute("""
                     UPDATE paddle_webhook_events
