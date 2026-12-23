@@ -7,11 +7,12 @@
 - Par: USD/AOA.
 - Referência usada para calcular o valor em USD: coluna **Sell/Venda** (quanto custa comprar USD em AOA).
 - A página informa que as taxas são indicativas e podem variar durante o dia. Não são uma garantia de conversão ou liquidação efectiva.
-- O leitor exige uma única linha USD/AOA, valores de compra e venda, e data/hora da cotação. Usa o último valor da linha como Sell/Venda e rejeita páginas ambíguas ou cotações com mais de 72 horas.
+- O leitor exige uma única linha USD no feed JSON, valores `bid` e `offer`, e data/hora da cotação. Usa `offer` como Sell/Venda e rejeita dados ambíguos ou cotações com mais de 72 horas.
 
 ## O que foi acrescentado
 
-- Leitura da página do Standard Bank Angola e extracção da taxa USD/AOA de venda.
+- Leitura do feed JSON oficial de taxas do Standard Bank Angola (`/file_source/Market-Data-Files/FXRates/AngolaFXRates.json`), identificado na página do banco.
+- Validação de uma única linha `currency=USD`, dos campos `bid`, `offer`, `date` e `time`; usa `offer` como taxa de venda para o cálculo.
 - Histórico diário em `paddle_fx_rates`, incluindo taxa, URL, data da cotação e hora em que foi observada.
 - Cotação por subscrição/período em `paddle_renewal_quotes`, guardando AOA, taxa, data e USD.
 - Actualização Paddle com `proration_billing_mode=do_not_bill`; o worker lê primeiro a subscrição e só altera se encontrar exactamente um item recorrente identificável. Se houver mais itens, recusa a alteração para não remover produtos ou add-ons.
@@ -34,7 +35,7 @@ Executar no Shell do serviço Render, com Root Directory `backend`:
 python paddle_fx.py --check-standard-bank
 ```
 
-Este comando é apenas de leitura: consulta a página do Standard Bank, valida a linha USD/AOA e imprime a taxa de venda, a data/hora da cotação e a hora da consulta. Não liga à base de dados, não cria cotações e não chama a API Paddle. A taxa deve ser comparada visualmente com a página oficial antes de activar o cron.
+Este comando é apenas de leitura: consulta a página do Standard Bank, valida a linha USD do feed e imprime a taxa `offer` (venda), a data/hora da cotação e a hora da consulta. Não liga à base de dados, não cria cotações e não chama a API Paddle. A taxa deve ser comparada visualmente com a página oficial antes de activar o cron.
 
 ## Cron separado
 
