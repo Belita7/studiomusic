@@ -4031,17 +4031,23 @@ def _process_paddle_event(event: dict):
                 expected_minor = int(Decimal(str(payment.get("amount"))) * 100)
                 if int(subtotal_minor) != expected_minor:
                     raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
-                confirmation = confirm_payment_and_activate_subscription(
-                    payment_id,
-                    payment_provider="paddle",
-                    provider_transaction_id=transaction_id,
-                    provider_subscription_id=subscription_id,
-                    provider_customer_id=customer_id,
-                )
-                if confirmation is None:
-                    refreshed = get_payment_by_id(payment_id)
-                    if not refreshed or refreshed.get("provider_transaction_id") != transaction_id:
-                        raise RuntimeError("Não foi possível confirmar o pagamento Paddle.")
+                if payment.get("status") == "confirmed":
+                    if payment.get("provider_transaction_id") != transaction_id:
+                        raise ValueError("O pagamento já foi confirmado por outra transacção.")
+                elif payment.get("status") == "pending":
+                    confirmation = confirm_payment_and_activate_subscription(
+                        payment_id,
+                        payment_provider="paddle",
+                        provider_transaction_id=transaction_id,
+                        provider_subscription_id=subscription_id,
+                        provider_customer_id=customer_id,
+                    )
+                    if confirmation is None:
+                        refreshed = get_payment_by_id(payment_id)
+                        if not refreshed or refreshed.get("provider_transaction_id") != transaction_id:
+                            raise RuntimeError("Não foi possível confirmar o pagamento Paddle.")
+                else:
+                    raise ValueError("O estado actual do pagamento não permite confirmação.")
 
         elif event_type in {
             "subscription.created",
