@@ -209,6 +209,11 @@ def update_subscription_for_next_period(
     live = fetch_paddle_subscription(subscription_id)
     if live.get("status") != "active":
         return {"skipped": True, "reason": "subscrição Paddle não está activa"}
+    if live.get("discount"):
+        return {
+            "skipped": True,
+            "reason": "subscrição tem desconto Paddle activo; renovação automática de preço suspensa para evitar divergência no valor cobrado",
+        }
     next_billed_at = live.get("next_billed_at") or subscription.get("next_billing_at")
     if not next_billed_at:
         raise ValueError("Paddle não devolveu a data da próxima renovação.")
