@@ -2925,6 +2925,10 @@ def confirm_payment_and_activate_subscription(
     starts_at: Optional[str] = None,
     reviewed_by: Optional[int] = None,
     admin_note: Optional[str] = None,
+    payment_provider: Optional[str] = None,
+    provider_transaction_id: Optional[str] = None,
+    provider_subscription_id: Optional[str] = None,
+    provider_customer_id: Optional[str] = None,
 ):
     """
     Confirma um pagamento pendente e ativa a subscrição.
@@ -2957,8 +2961,9 @@ def confirm_payment_and_activate_subscription(
 
             WHERE payments.id = ?
               AND payments.status = 'pending'
+              AND (? IS NULL OR payments.payment_provider = ?)
             FOR UPDATE OF payments
-        """, (payment_id,))
+        """, (payment_id, payment_provider, payment_provider))
 
         payment = cursor.fetchone()
 
@@ -2985,15 +2990,21 @@ def confirm_payment_and_activate_subscription(
                 starts_at,
                 expires_at,
                 auto_renew,
+                billing_provider,
+                provider_subscription_id,
+                provider_customer_id,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, 'active', ?, ?, 0, ?, ?)
+            VALUES (?, ?, 'active', ?, ?, 0, ?, ?, ?, ?, ?)
         """, (
             payment["user_id"],
             payment["plan_id"],
             start,
             expires_at,
+            payment_provider,
+            provider_subscription_id,
+            provider_customer_id,
             now_text,
             now_text,
         ))
@@ -3012,6 +3023,7 @@ def confirm_payment_and_activate_subscription(
                 confirmed_at = ?,
                 verification_source = ?,
                 verified_at = ?,
+                provider_transaction_id = COALESCE(?, provider_transaction_id),
                 updated_at = ?
             WHERE id = ?
               AND status = 'pending'
@@ -3023,6 +3035,7 @@ def confirm_payment_and_activate_subscription(
             now_text,
             "provider_webhook" if not reviewed_by else "admin_manual",
             now_text,
+            provider_transaction_id,
             now_text,
             payment_id,
         ))
