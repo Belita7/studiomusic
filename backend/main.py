@@ -151,6 +151,7 @@ from database import (
 )
 
 from sales_agent import init_sales_agent_schema, build_sales_agent_router
+from paddle_webhooks import PaddleWebhookError, parse_paddle_event, verify_paddle_signature
 # ============================================================
 #2.CONFIGURAÇÃO
 # ============================================================
@@ -3908,6 +3909,212 @@ def create_paddle_checkout(
             "plan_code": plan_code
         }
     }
+
+
+# ============================================================
+# PADDLE — WEBHOOKS ASSINADOS
+# ============================================================
+
+@app.post("/api/webhooks/paddle")
+async def paddle_webhook(request: Request):
+    if not PADDLE_WEBHOOK_SECRET:
+        logger.error("PADDLE_WEBHOOK_SECRET não configurado.")
+        raise HTTPException(status_code=503, detail="Webhook Paddle não configurado.")
+
+    raw_body = await request.body()
+    signature = request.headers.get("Paddle-Signature", "")
+    if not verify_paddle_signature(raw_body, signature, PADDLE_WEBHOOK_SECRET):
+        raise HTTPException(status_code=401, detail="Assinatura Paddle inválida.")
+
+    try:
+        event = parse_paddle_event(raw_body)
+    except PaddleWebhookError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    event_id = event["event_id"]
+    event_type = event["event_type"]
+    event_data = event["data"]
+    occurred_at = event.get("occurred_at")
+    received_at = datetime.utcnow().isoformat()
+    payload_json = raw_body.decode("utf-8")
+
+    # Reservar o evento antes de executar efeitos. A chave primária event_id
+    # impede que entregas repetidas criem subscrições/créditos duplicados.
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute("""
+            INSERT INTO paddle_webhook_events (
+                event_id, event_type, occurred_at, processing_status,
+                payload_json, received_at
+            )
+            VALUES (?, ?, ?, 'processing', ?, ?)
+            ON CONFLICT (event_id) DO NOTHING
+        """, (event_id, event_type, occurred_at, payload_json, received_at))
+
+        if cursor.rowcount == 0:
+            existing = cursor.execute("""
+                SELECT processing_status
+                FROM paddle_webhook_events
+                WHERE event_id = ?
+                FOR UPDATE
+            """, (event_id,)).fetchone()
+            existing_status = existing["processing_status"] if existing else None
+            if existing_status == "processed":
+                return {"success": True, "duplicate": True}
+            if existing_status == "processing":
+                return JSONResponse(
+                    status_code=409,
+                    content={"success": False, "detail": "Evento já está a ser processado."}
+                )
+            cursor.execute("""
+                UPDATE paddle_webhook_events
+                SET processing_status = 'processing',
+                    error_message = NULL,
+                    processed_at = NULL
+                WHERE event_id = ?
+            """, (event_id,))
+
+    try:
+        if event_type == "transaction.completed":
+            custom_data = event_data.get("custom_data") or {}
+            local_payment_id = custom_data.get("local_payment_id")
+            transaction_id = event_data.get("id")
+            subscription_id = event_data.get("subscription_id")
+            customer_id = event_data.get("customer_id")
+
+            if (
+                not str(local_payment_id or "").isdigit()
+                or not isinstance(transaction_id, str)
+                or not transaction_id.startswith("txn_")
+                or not isinstance(subscription_id, str)
+                or not subscription_id.startswith("sub_")
+            ):
+                raise ValueError("Dados de associação do pagamento Paddle inválidos.")
+
+            payment_id = int(local_payment_id)
+            payment = get_payment_by_id(payment_id)
+            if not payment or payment.get("payment_provider") != "paddle":
+                raise ValueError("Pagamento local Paddle não encontrado.")
+
+            plan = get_plan_by_id(payment["plan_id"])
+            if not plan or not plan.get("is_active"):
+                raise ValueError("Plano associado ao pagamento indisponível.")
+
+            expected_price_id = PADDLE_PRICE_IDS.get(plan.get("code"))
+            item_price_ids = {
+                item.get("price", {}).get("id")
+                for item in (event_data.get("items") or [])
+                if isinstance(item, dict) and isinstance(item.get("price"), dict)
+            }
+            if not expected_price_id or expected_price_id not in item_price_ids:
+                raise ValueError("O preço do evento Paddle não corresponde ao plano local.")
+
+            if (
+                str(custom_data.get("user_id", "")) != str(payment.get("user_id"))
+                or str(custom_data.get("plan_code", "")) != str(plan.get("code"))
+                or event_data.get("currency_code") != "USD"
+                or payment.get("currency") != "USD"
+            ):
+                raise ValueError("Os dados do cliente, plano ou moeda não correspondem.")
+
+            totals = (event_data.get("details") or {}).get("totals") or {}
+            subtotal_minor = totals.get("subtotal")
+            expected_minor = int(Decimal(str(payment.get("amount"))) * 100)
+            if (
+                subtotal_minor is None
+                or not str(subtotal_minor).isdigit()
+                or int(subtotal_minor) != expected_minor
+            ):
+                raise ValueError("O valor confirmado pelo Paddle não corresponde ao pagamento local.")
+
+            if payment.get("status") == "confirmed":
+                if payment.get("provider_transaction_id") != transaction_id:
+                    raise ValueError("O pagamento já foi confirmado por outra operação.")
+            elif payment.get("status") == "pending":
+                confirmation = confirm_payment_and_activate_subscription(
+                    payment_id,
+                    payment_provider="paddle",
+                    provider_transaction_id=transaction_id,
+                    provider_subscription_id=subscription_id,
+                    provider_customer_id=customer_id,
+                )
+                if confirmation is None:
+                    refreshed = get_payment_by_id(payment_id)
+                    if not refreshed or refreshed.get("provider_transaction_id") != transaction_id:
+                        raise RuntimeError("Não foi possível confirmar o pagamento Paddle.")
+            else:
+                raise ValueError("O estado actual do pagamento não permite confirmação.")
+
+        elif event_type in {
+            "subscription.created",
+            "subscription.updated",
+            "subscription.canceled",
+        }:
+            subscription_id = event_data.get("id")
+            paddle_status = event_data.get("status")
+            if isinstance(subscription_id, str) and subscription_id.startswith("sub_"):
+                status_map = {
+                    "active": "active",
+                    "trialing": "active",
+                    "past_due": "active",
+                    "paused": "paused",
+                    "canceled": "canceled",
+                    "deleted": "canceled",
+                }
+                local_status = status_map.get(paddle_status)
+                if local_status:
+                    current_period = event_data.get("current_billing_period") or {}
+                    scheduled_change = event_data.get("scheduled_change") or {}
+                    cancel_at_period_end = 1 if (
+                        scheduled_change.get("action") == "cancel"
+                    ) else 0
+                    with get_connection() as connection:
+                        cursor = connection.cursor()
+                        cursor.execute("""
+                            UPDATE subscriptions
+                            SET status = ?,
+                                next_billing_at = ?,
+                                cancel_at_period_end = ?,
+                                updated_at = ?
+                            WHERE billing_provider = 'paddle'
+                              AND provider_subscription_id = ?
+                              AND (updated_at IS NULL OR updated_at <= ?)
+                        """, (
+                            local_status,
+                            current_period.get("ends_at"),
+                            cancel_at_period_end,
+                            occurred_at or received_at,
+                            subscription_id,
+                            occurred_at or received_at,
+                        ))
+
+        # Outros tipos de evento são aceites e registados, mas não alteram
+        # pagamentos nem permissões.
+        with get_connection() as connection:
+            connection.cursor().execute("""
+                UPDATE paddle_webhook_events
+                SET processing_status = 'processed',
+                    processed_at = ?,
+                    error_message = NULL
+                WHERE event_id = ?
+            """, (datetime.utcnow().isoformat(), event_id))
+
+        return {"success": True, "event_id": event_id}
+
+    except Exception as exc:
+        logger.exception("Falha ao processar webhook Paddle %s (%s).", event_id, event_type)
+        with get_connection() as connection:
+            connection.cursor().execute("""
+                UPDATE paddle_webhook_events
+                SET processing_status = 'failed',
+                    error_message = ?,
+                    processed_at = ?
+                WHERE event_id = ?
+            """, (str(exc)[:1000], datetime.utcnow().isoformat(), event_id))
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível processar a notificação Paddle."
+        ) from exc
 
 
 # ============================================================
