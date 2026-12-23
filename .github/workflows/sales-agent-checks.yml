@@ -7,6 +7,7 @@ on:
       - "backend/database.py"
       - "backend/paddle_webhooks.py"
       - "backend/tests/test_paddle_webhooks.py"
+      - "backend/tests/test_paddle_renewal.py"
       - "backend/cors_config.py"
       - "backend/payment_currency.py"
       - "backend/tests/test_payment_currency.py"
@@ -50,6 +51,8 @@ jobs:
         run: python -m unittest discover -s backend/tests -p 'test_cors_config.py' -v
       - name: Run Paddle webhook regression tests
         run: python -m unittest discover -s backend/tests -p 'test_paddle_webhooks.py' -v
+      - name: Run Paddle renewal regression tests
+        run: python -m unittest discover -s backend/tests -p 'test_paddle_renewal.py' -v
       - name: Run payment currency regression tests
         run: python -m unittest discover -s backend/tests -p 'test_payment_currency.py' -v
       - name: Run duplicate pending payment regression tests
