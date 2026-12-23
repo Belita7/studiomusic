@@ -7369,6 +7369,7 @@ app.mount(
 NOTIFICATION_RETENTION_DAYS = 30
 NOTIFICATION_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
 _notification_cleanup_task = None
+_paddle_webhook_recovery_task = None
 
 
 def cleanup_old_notifications():
@@ -7394,12 +7395,58 @@ async def notification_cleanup_loop():
         await asyncio.sleep(NOTIFICATION_CLEANUP_INTERVAL_SECONDS)
 
 
+async def paddle_webhook_recovery_loop():
+    """Recover persisted webhook jobs interrupted by a process restart."""
+    while True:
+        try:
+            cutoff = (datetime.utcnow() - timedelta(minutes=2)).isoformat()
+            now_text = datetime.utcnow().isoformat()
+            pending_events = []
+            with get_connection() as connection:
+                cursor = connection.cursor()
+                rows = cursor.execute("""
+                    SELECT event_id, payload_json
+                    FROM paddle_webhook_events
+                    WHERE processing_status IN ('processing', 'failed')
+                      AND attempt_count < 5
+                      AND received_at < ?
+                    ORDER BY received_at ASC
+                    LIMIT 20
+                    FOR UPDATE SKIP LOCKED
+                """, (cutoff,)).fetchall()
+                for row in rows:
+                    cursor.execute("""
+                        UPDATE paddle_webhook_events
+                        SET processing_status = 'processing',
+                            attempt_count = attempt_count + 1,
+                            received_at = ?,
+                            processed_at = NULL,
+                            error_message = NULL
+                        WHERE event_id = ?
+                    """, (now_text, row["event_id"]))
+                    pending_events.append(row["payload_json"])
+
+            for payload in pending_events:
+                try:
+                    event = parse_paddle_event(payload.encode("utf-8"))
+                    await asyncio.to_thread(_process_paddle_event, event)
+                except Exception:
+                    logger.exception("Falha ao recuperar evento Paddle pendente.")
+
+        except Exception:
+            logger.exception("Falha no ciclo de recuperação de webhooks Paddle.")
+
+        await asyncio.sleep(60)
+
+
+
+
 # ============================================================
 # INICIALIZAÇÃO
 # ============================================================
 @app.on_event("startup")
 async def startup_event():
-    global _notification_cleanup_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task
 
     init_database()
     init_sales_agent_schema(get_connection)
@@ -7439,6 +7486,7 @@ async def startup_event():
     # Limpa já no arranque e continua a verificar uma vez por dia.
     cleanup_old_notifications()
     _notification_cleanup_task = asyncio.create_task(notification_cleanup_loop())
+    _paddle_webhook_recovery_task = asyncio.create_task(paddle_webhook_recovery_loop())
 
     print()
     print("=" * 60)
@@ -7461,7 +7509,7 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_notification_cleanup():
-    global _notification_cleanup_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task
     if _notification_cleanup_task is not None:
         _notification_cleanup_task.cancel()
         try:
@@ -7469,5 +7517,12 @@ async def shutdown_notification_cleanup():
         except asyncio.CancelledError:
             pass
         _notification_cleanup_task = None
+    if _paddle_webhook_recovery_task is not None:
+        _paddle_webhook_recovery_task.cancel()
+        try:
+            await _paddle_webhook_recovery_task
+        except asyncio.CancelledError:
+            pass
+        _paddle_webhook_recovery_task = None
 
 
