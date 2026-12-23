@@ -1,0 +1,27 @@
+name: Paddle FX checks
+
+on:
+  push:
+    branches: [main, "feat/paddle-daily-bna-renewal-rate"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  paddle-fx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependency
+        run: python -m pip install requests
+      - name: Compile backend modules
+        run: python -m compileall -q backend
+      - name: Run Paddle FX tests
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest discover -s backend/tests -p 'test_paddle_fx.py' -v
+      - name: Validate the live Standard Bank Angola FX page (read-only)
+        working-directory: backend
+        run: python paddle_fx.py --check-standard-bank
