@@ -31,6 +31,17 @@ class PaddleFxTests(unittest.TestCase):
         self.assertEqual(quote["source_published_date"], quote["rate_date"])
         self.assertIn("standardbank.co.ao", quote["source_url"])
 
+    def test_parse_personal_banking_sell_widget_format(self):
+        html = """
+        <html><body>
+        <div>USD/AOA</div><div>964.445</div>
+        <div>2026-12-23 (05:40:02)</div>
+        </body></html>
+        """
+        quote = parse_standard_bank_usd_rate(html)
+        self.assertEqual(quote["rate_aoa"], Decimal("964.445"))
+        self.assertEqual(quote["rate_date"], "2026-12-23")
+
     def test_reject_missing_buy_or_sell_values(self):
         with self.assertRaises(ValueError):
             parse_standard_bank_usd_rate(self._bank_html(buy="", sell=""))
