@@ -59,6 +59,31 @@ class PaddleFxTests(unittest.TestCase):
         end = _next_period_end(start, {"interval": "month", "frequency": 1})
         self.assertEqual(end, datetime(2027, 2, 28, 10, 0, 0))
 
+    def test_active_discount_skips_automatic_repricing(self):
+        subscription = {"provider_subscription_id": "sub_discount"}
+        plan = {"id": 1, "code": "starter", "price": Decimal("5000")}
+        rate = {"rate_aoa": Decimal("972.511"), "rate_date": "2026-12-23"}
+        live = {
+            "status": "active",
+            "discount": {"id": "dsc_test"},
+            "next_billed_at": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+            "items": [{
+                "quantity": 1,
+                "price": {
+                    "product_id": "pro_test",
+                    "billing_cycle": {"interval": "month", "frequency": 1},
+                },
+            }],
+        }
+        with patch("paddle_fx.fetch_paddle_subscription", return_value=live), \\
+             patch("paddle_fx._paddle_request") as paddle:
+            result = update_subscription_for_next_period(
+                subscription, plan, rate, lambda: None
+            )
+        self.assertTrue(result["skipped"])
+        self.assertIn("desconto", result["reason"])
+        paddle.assert_not_called()
+
     def test_multiple_paddle_items_are_refused_without_patch(self):
         due = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
         subscription = {"provider_subscription_id": "sub_test", "next_billing_at": due}
