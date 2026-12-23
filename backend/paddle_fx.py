@@ -180,7 +180,21 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
     response.raise_for_status()
     if "text/html" not in response.headers.get("Content-Type", "").lower():
         raise ValueError("O endereço do Standard Bank não devolveu HTML.")
-    return parse_standard_bank_usd_rate(response.text)
+    try:
+        return parse_standard_bank_usd_rate(response.text)
+    except ValueError as exc:
+        scripts = re.findall(r'<script[^>]+src=["\\']([^"\\']+)', response.text, re.I)
+        title = re.search(r'<title[^>]*>(.*?)</title>', response.text, re.I | re.S)
+        markers = {}
+        lowered = response.text.lower()
+        for marker in ("usd", "forex", "exchange", "currency", "rate", "api"):
+            index = lowered.find(marker)
+            markers[marker] = response.text[max(0, index - 100):index + 220] if index >= 0 else None
+        raise ValueError(
+            f"{exc} Diagnóstico HTML: bytes={len(response.text)}, "
+            f"title={(title.group(1).strip() if title else None)!r}, "
+            f"scripts={scripts[:12]!r}, markers={markers!r}"
+        ) from exc
 
 
 def ensure_paddle_fx_schema(get_connection):
