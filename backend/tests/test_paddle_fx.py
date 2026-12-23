@@ -79,6 +79,7 @@ class PaddleFxTests(unittest.TestCase):
             with patch("paddle_fx._paddle_request") as paddle:
                 result = update_subscription_for_next_period(
                     subscription, plan, rate, lambda: None
+                )
         self.assertTrue(result["skipped"])
         self.assertIn("desconto", result["reason"])
         paddle.assert_not_called()
