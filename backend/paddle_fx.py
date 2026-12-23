@@ -268,6 +268,8 @@ def update_subscription_for_next_period(
     item = items[0]
     product_id = item["price"]["product_id"]
     quantity = int(item.get("quantity") or 1)
+    if quantity != 1:
+        raise ValueError("A subscrição tem quantidade diferente de 1; alteração automática recusada.")
     payload = {
         "items": [{
             "quantity": quantity,
