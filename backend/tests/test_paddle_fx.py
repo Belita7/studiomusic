@@ -1,0 +1,55 @@
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal
+
+from paddle_fx import parse_bna_usd_rate, amount_usd_for_plan
+
+
+class PaddleFxTests(unittest.TestCase):
+    def test_parse_official_usd_row_and_rate_date(self):
+        today = date(2026, 12, 23)
+        html = """
+        <html><body>
+          <p>Taxas de câmbio - Data: 23/12/2026</p>
+          <table><tr><th>Moeda</th><th>Compra</th><th>Venda</th></tr>
+          <tr><td>USD</td><td>912,000</td><td>913,000</td></tr></table>
+        </body></html>
+        """
+        quote = parse_bna_usd_rate(html, today=today)
+        self.assertEqual(quote["rate_aoa"], Decimal("913.000"))
+        self.assertEqual(quote["rate_date"], "2026-12-23")
+
+    def test_reject_stale_rate(self):
+        stale = (date(2026, 12, 23) - timedelta(days=2)).strftime("%d/%m/%Y")
+        html = f"<p>Data: {stale}</p><table><tr><td>USD</td><td>913,000</td></tr></table>"
+        with self.assertRaises(ValueError):
+            parse_bna_usd_rate(html, today=date(2026, 12, 23))
+
+    def test_reject_ambiguous_usd_rows(self):
+        html = """
+        <p>Data: 23/12/2026</p>
+        <table>
+          <tr><td>USD</td><td>912,000</td></tr>
+          <tr><td>USD</td><td>913,000</td></tr>
+        </table>
+        """
+        with self.assertRaises(ValueError):
+            parse_bna_usd_rate(html, today=date(2026, 12, 23))
+
+    def test_aoa_to_usd_rounding(self):
+        self.assertEqual(
+            amount_usd_for_plan(Decimal("5000"), Decimal("913.000")),
+            Decimal("5.48"),
+        )
+        self.assertEqual(
+            amount_usd_for_plan(Decimal("8000"), Decimal("913.000")),
+            Decimal("8.76"),
+        )
+        self.assertEqual(
+            amount_usd_for_plan(Decimal("15000"), Decimal("913.000")),
+            Decimal("16.43"),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
