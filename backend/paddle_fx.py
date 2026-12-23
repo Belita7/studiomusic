@@ -91,7 +91,7 @@ def _decimal_candidates(text: str) -> list[Decimal]:
 def _bank_rate_values(text: str) -> list[Decimal]:
     """Read decimal FX values only; ignore dates and clock components."""
     values = []
-    for raw in re.findall(r"(?<![\\w])\\d{1,4}[.,]\\d{1,4}(?![\\w])", text):
+    for raw in re.findall(r"(?<![\w])\d{1,4}[.,]\d{1,4}(?![\w])", text):
         try:
             value = Decimal(raw.replace(",", "."))
         except Exception:
@@ -107,7 +107,7 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
     parser.feed(html)
     matching_rows = [
         row for row in parser.rows
-        if re.search(r"USD\\s*/\\s*AOA|Dollar\\s+US|D[oó]lar\\s+US", row, re.I)
+        if re.search(r"USD\s*/\s*AOA|Dollar\s+US|D[oó]lar\s+US", row, re.I)
     ]
     if len(matching_rows) != 1:
         raise ValueError("A página do Standard Bank não identifica uma única linha USD/AOA.")
@@ -120,7 +120,7 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
         raise ValueError("A linha USD/AOA do Standard Bank não contém compra e venda.")
 
     timestamp_match = re.search(
-        r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+        r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
         row,
     )
     if not timestamp_match:
