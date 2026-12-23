@@ -2,7 +2,8 @@ import unittest
 from datetime import date, timedelta
 from decimal import Decimal
 
-from paddle_fx import parse_bna_usd_rate, amount_usd_for_plan
+from paddle_fx import parse_bna_usd_rate, amount_usd_for_plan, _next_period_end
+from datetime import datetime
 
 
 class PaddleFxTests(unittest.TestCase):
@@ -35,6 +36,11 @@ class PaddleFxTests(unittest.TestCase):
         """
         with self.assertRaises(ValueError):
             parse_bna_usd_rate(html, today=date(2026, 12, 23))
+
+    def test_monthly_period_end_clamps_short_months(self):
+        start = datetime(2027, 1, 31, 10, 0, 0)
+        end = _next_period_end(start, {"interval": "month", "frequency": 1})
+        self.assertEqual(end, datetime(2027, 2, 28, 10, 0, 0))
 
     def test_aoa_to_usd_rounding(self):
         self.assertEqual(
