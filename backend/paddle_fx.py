@@ -345,9 +345,32 @@ def run_daily_paddle_fx_job(get_connection) -> dict:
 
 
 if __name__ == "__main__":
-    from database import get_connection, init_database, migrate_international_billing
-    init_database()
-    migrate_international_billing()
-    ensure_paddle_fx_schema(get_connection)
-    result = run_daily_paddle_fx_job(get_connection)
-    print(result)
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="StudioMusic.AI — Paddle/BNA FX worker")
+    parser.add_argument(
+        "--check-bna",
+        action="store_true",
+        help="Lê e valida a taxa oficial do BNA sem tocar na base de dados nem no Paddle.",
+    )
+    args = parser.parse_args()
+
+    if args.check_bna:
+        # Diagnóstico seguro para executar no Render antes de activar o cron.
+        quote = fetch_bna_usd_rate()
+        print(json.dumps({
+            "ok": True,
+            "source": quote["source_url"],
+            "currency": quote["currency"],
+            "rate_aoa": str(quote["rate_aoa"]),
+            "rate_date": quote["rate_date"],
+            "mode": "read-only",
+        }, ensure_ascii=False))
+    else:
+        from database import get_connection, init_database, migrate_international_billing
+        init_database()
+        migrate_international_billing()
+        ensure_paddle_fx_schema(get_connection)
+        result = run_daily_paddle_fx_job(get_connection)
+        print(json.dumps(result, ensure_ascii=False, default=str))
