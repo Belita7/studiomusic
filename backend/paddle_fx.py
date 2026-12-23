@@ -179,7 +179,7 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
         timeout=(8, 20),
     )
     page.raise_for_status()
-    match = re.search(r'data-int="([^"]+\.json)", page.text, re.I)
+    match = re.search(r'data-int="([^"]+\.json)"', page.text, re.I)
     if not match:
         raise ValueError("A página do Standard Bank não publicou o endereço do ficheiro de taxas.")
     data_url = urljoin(STANDARD_BANK_URL, match.group(1))
