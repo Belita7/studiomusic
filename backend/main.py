@@ -4077,6 +4077,7 @@ def _process_paddle_event(event: dict):
                                 expires_at = COALESCE(?, expires_at),
                                 next_billing_at = ?,
                                 cancel_at_period_end = ?,
+                                auto_renew = ?,
                                 updated_at = ?
                             WHERE billing_provider = 'paddle'
                               AND provider_subscription_id = ?
@@ -4084,6 +4085,7 @@ def _process_paddle_event(event: dict):
                         """, (
                             local_status, current_period.get("ends_at"),
                             current_period.get("ends_at"), cancel_at_period_end,
+                            0 if cancel_at_period_end or local_status == "canceled" else 1,
                             occurred_at or received_at, subscription_id,
                             occurred_at or received_at,
                         ))
