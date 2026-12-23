@@ -102,33 +102,51 @@ def _bank_rate_values(text: str) -> list[Decimal]:
 
 
 def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dict:
-    """Extract USD/AOA selling rate from the Standard Bank Angola FX table."""
+    """Extract the USD/AOA selling rate and source timestamp from Standard Bank."""
     parser = _PageText()
     parser.feed(html)
-    matching_rows = [
+    page_text = " ".join(parser.parts)
+    matching_rows = list(dict.fromkeys(
         row for row in parser.rows
-        if re.search(r"USD\s*/\s*AOA|Dollar\s+US|D[oó]lar\s+US", row, re.I)
-    ]
-    if len(matching_rows) != 1:
-        raise ValueError("A página do Standard Bank não identifica uma única linha USD/AOA.")
+        if re.search(r"USD\\s*/\\s*AOA|Dollar\\s+US|D[oó]lar\\s+US", row, re.I)
+    ))
 
-    row = matching_rows[0]
-    values = _bank_rate_values(row)
-    # The bank table contains a reference/buy value followed by explicit
-    # Buy and Sell columns. The last numeric value in that row is Sell.
-    if len(values) < 2:
-        raise ValueError("A linha USD/AOA do Standard Bank não contém compra e venda.")
+    rate_value = None
+    timestamp_text = None
+    if len(matching_rows) == 1:
+        row = matching_rows[0]
+        values = _bank_rate_values(row)
+        timestamp_match = re.search(
+            r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+            row,
+        )
+        if len(values) >= 2 and timestamp_match:
+            rate_value = values[-1]
+            timestamp_text = f"{timestamp_match.group(1)} {timestamp_match.group(2)}"
+    elif len(matching_rows) > 1:
+        raise ValueError("A página do Standard Bank contém várias linhas USD/AOA.")
 
-    timestamp_match = re.search(
-        r"(20\d{2}-\d{2}-\d{2})\s*\((\d{2}:\d{2}:\d{2})\)",
-        row,
-    )
-    if not timestamp_match:
-        raise ValueError("A linha USD/AOA não contém data e hora da cotação do banco.")
+    # Some Standard Bank pages render the FX widget outside HTML table rows.
+    # The personal-banking page exposes its sell quote as:
+    # USD/AOA 964.445 2026-12-22 (08:10:02)
+    if rate_value is None:
+        single_quote = re.search(
+            r"USD\\s*/\\s*AOA\\s+([0-9]{2,4}[.,][0-9]{1,4})\\s+"
+            r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+            page_text,
+            re.I,
+        )
+        if single_quote:
+            rate_value = Decimal(single_quote.group(1).replace(",", "."))
+            timestamp_text = f"{single_quote.group(2)} {single_quote.group(3)}"
+
+    if rate_value is None or timestamp_text is None:
+        # Fail closed; include no page contents in the exception/log output.
+        raise ValueError("A página do Standard Bank não expôs uma cotação USD/AOA de venda com data/hora.")
+
     try:
         bank_timestamp = datetime.strptime(
-            f"{timestamp_match.group(1)} {timestamp_match.group(2)}",
-            "%Y-%m-%d %H:%M:%S",
+            timestamp_text, "%Y-%m-%d %H:%M:%S"
         ).replace(tzinfo=ZoneInfo("Africa/Luanda"))
     except ValueError as exc:
         raise ValueError("Data/hora da cotação do Standard Bank inválida.") from exc
@@ -138,7 +156,9 @@ def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dic
     if age_hours < -1 or age_hours > MAX_RATE_AGE_HOURS:
         raise ValueError("A cotação USD/AOA do Standard Bank está desactualizada ou tem data futura.")
 
-    rate = values[-1].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    rate = rate_value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    if rate < MIN_RATE or rate > MAX_RATE:
+        raise ValueError("A taxa USD/AOA do Standard Bank está fora dos limites permitidos.")
     return {
         "currency": "USD",
         "rate_aoa": rate,
