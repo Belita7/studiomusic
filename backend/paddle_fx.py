@@ -1,7 +1,7 @@
-"""Daily BNA FX quotes and safe Paddle subscription repricing.
+"""Daily Standard Bank Angola FX quotes and safe Paddle subscription repricing.
 
 The worker is deliberately fail-closed: an unavailable, stale, ambiguous, or
-out-of-range BNA quote never changes a Paddle subscription.
+out-of-range bank quote never changes a Paddle subscription.
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from zoneinfo import ZoneInfo
 import requests
 
 logger = logging.getLogger("studiomusic.paddle_fx")
-BNA_URL = os.getenv("BNA_RATES_URL", "https://www.bna.ao/").strip()
-USER_AGENT = "StudioMusic.AI/1.0 (official BNA exchange-rate reader)"
+STANDARD_BANK_URL = os.getenv("STANDARD_BANK_RATES_URL", "https://www.standardbank.co.ao/angola/pt/particulares").strip()
+USER_AGENT = "Mozilla/5.0 (compatible; StudioMusic.AI/1.0; FX rate reader)"
+MAX_RATE_AGE_HOURS = 72
 MIN_RATE = Decimal("100")
 MAX_RATE = Decimal("5000")
 MAX_RATE_AGE_DAYS = 1
@@ -87,51 +88,79 @@ def _decimal_candidates(text: str) -> list[Decimal]:
     return values
 
 
-def parse_bna_usd_rate(html: str, today: Optional[date] = None) -> dict:
-    """Extract the USD selling quote only when page evidence is unambiguous."""
+def _bank_rate_values(text: str) -> list[Decimal]:
+    """Read decimal FX values only; ignore dates and clock components."""
+    values = []
+    for raw in re.findall(r"(?<![\\w])\\d{1,4}[.,]\\d{1,4}(?![\\w])", text):
+        try:
+            value = Decimal(raw.replace(",", "."))
+        except Exception:
+            continue
+        if MIN_RATE <= value <= MAX_RATE:
+            values.append(value)
+    return values
+
+
+def parse_standard_bank_usd_rate(html: str, today: Optional[date] = None) -> dict:
+    """Extract USD/AOA selling rate from the Standard Bank Angola FX table."""
     parser = _PageText()
     parser.feed(html)
-    page_text = " ".join(parser.parts)
-    page_date = _parse_date(page_text)
-    observed_at = datetime.now(ZoneInfo("Africa/Luanda"))
-    observed_date = today or observed_at.date()
-    # If the BNA omits its publication date, explicitly date the quote by
-    # the local Angola observation date; never present it as a BNA date.
-    has_sell_column = bool(re.search(r"\bVenda\b|\bSell\b", page_text, re.I))
-    has_exchange_rate_section = bool(re.search(r"Taxa\s+de\s+C[aâ]mbio", page_text, re.I))
-    if not has_sell_column and not has_exchange_rate_section:
-        raise ValueError("A página do BNA não identifica a secção oficial de taxa de câmbio.")
+    matching_rows = [
+        row for row in parser.rows
+        if re.search(r"USD\\s*/\\s*AOA|Dollar\\s+US|D[oó]lar\\s+US", row, re.I)
+    ]
+    if len(matching_rows) != 1:
+        raise ValueError("A página do Standard Bank não identifica uma única linha USD/AOA.")
 
-    rows = [row for row in parser.rows if re.search(r"\bUSD\b|\bD[oó]lar\b|\bUS\s*Dollar\b", row, re.I)]
-    candidates = []
-    for row in rows:
-        values = _decimal_candidates(row)
-        if has_sell_column:
-            # If BNA provides buy/sell columns, use the selling value.
-            if len(values) >= 2:
-                candidates.append(values[-1])
-        elif len(values) == 1:
-            # The current BNA public table exposes one USD reference rate.
-            candidates.append(values[0])
-    if len(candidates) != 1:
-        raise ValueError("Não foi possível identificar inequivocamente a taxa de referência USD/AOA no BNA.")
-    rate = candidates[0].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-    return {"currency": "USD", "rate_aoa": rate, "rate_date": observed_date.isoformat(),
-            "source_published_date": page_date.isoformat() if page_date else None,
-            "observed_at": observed_at.isoformat(), "date_basis": "observed_in_angola",
-            "source_url": BNA_URL}
+    row = matching_rows[0]
+    values = _bank_rate_values(row)
+    # The bank table contains a reference/buy value followed by explicit
+    # Buy and Sell columns. The last numeric value in that row is Sell.
+    if len(values) < 2:
+        raise ValueError("A linha USD/AOA do Standard Bank não contém compra e venda.")
+
+    timestamp_match = re.search(
+        r"(20\\d{2}-\\d{2}-\\d{2})\\s*\\((\\d{2}:\\d{2}:\\d{2})\\)",
+        row,
+    )
+    if not timestamp_match:
+        raise ValueError("A linha USD/AOA não contém data e hora da cotação do banco.")
+    try:
+        bank_timestamp = datetime.strptime(
+            f"{timestamp_match.group(1)} {timestamp_match.group(2)}",
+            "%Y-%m-%d %H:%M:%S",
+        ).replace(tzinfo=ZoneInfo("Africa/Luanda"))
+    except ValueError as exc:
+        raise ValueError("Data/hora da cotação do Standard Bank inválida.") from exc
+
+    now = datetime.now(ZoneInfo("Africa/Luanda"))
+    age_hours = (now - bank_timestamp).total_seconds() / 3600
+    if age_hours < -1 or age_hours > MAX_RATE_AGE_HOURS:
+        raise ValueError("A cotação USD/AOA do Standard Bank está desactualizada ou tem data futura.")
+
+    rate = values[-1].quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    return {
+        "currency": "USD",
+        "rate_aoa": rate,
+        "rate_date": bank_timestamp.date().isoformat(),
+        "source_published_date": bank_timestamp.date().isoformat(),
+        "observed_at": now.isoformat(),
+        "source_rate_timestamp": bank_timestamp.isoformat(),
+        "date_basis": "standard_bank_timestamp",
+        "source_url": STANDARD_BANK_URL,
+    }
 
 
-def fetch_bna_usd_rate(session=requests) -> dict:
+def fetch_standard_bank_usd_rate(session=requests) -> dict:
     response = session.get(
-        BNA_URL,
+        STANDARD_BANK_URL,
         headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
         timeout=(8, 20),
     )
     response.raise_for_status()
     if "text/html" not in response.headers.get("Content-Type", "").lower():
-        raise ValueError("O endereço configurado do BNA não devolveu HTML.")
-    return parse_bna_usd_rate(response.text)
+        raise ValueError("O endereço do Standard Bank não devolveu HTML.")
+    return parse_standard_bank_usd_rate(response.text)
 
 
 def ensure_paddle_fx_schema(get_connection):
@@ -174,7 +203,7 @@ def ensure_paddle_fx_schema(get_connection):
         """)
 
 
-def save_bna_rate(get_connection, quote: dict) -> None:
+def save_standard_bank_rate(get_connection, quote: dict) -> None:
     with get_connection() as connection:
         connection.execute("""
             INSERT INTO paddle_fx_rates(rate_date, currency, rate_aoa, source_url, observed_at, source_published_date)
@@ -328,9 +357,9 @@ def update_subscription_for_next_period(
 
 
 def run_daily_paddle_fx_job(get_connection) -> dict:
-    """Fetch BNA once and reprice eligible Paddle renewals; never use stale FX."""
-    rate = fetch_bna_usd_rate()
-    save_bna_rate(get_connection, rate)
+    """Fetch Standard Bank once and reprice eligible Paddle renewals; never use stale FX."""
+    rate = fetch_standard_bank_usd_rate()
+    save_standard_bank_rate(get_connection, rate)
     updated, skipped, errors = [], [], []
     with get_connection() as connection:
         rows = connection.execute("""
@@ -364,17 +393,17 @@ if __name__ == "__main__":
     import argparse
     import json
 
-    parser = argparse.ArgumentParser(description="StudioMusic.AI — Paddle/BNA FX worker")
+    parser = argparse.ArgumentParser(description="StudioMusic.AI — Paddle/Standard Bank FX worker")
     parser.add_argument(
-        "--check-bna",
+        "--check-standard-bank",
         action="store_true",
-        help="Lê e valida a taxa oficial do BNA sem tocar na base de dados nem no Paddle.",
+        help="Lê e valida a taxa indicativa do Standard Bank sem tocar na base de dados nem no Paddle.",
     )
     args = parser.parse_args()
 
-    if args.check_bna:
+    if args.check_standard_bank:
         # Diagnóstico seguro para executar no Render antes de activar o cron.
-        quote = fetch_bna_usd_rate()
+        quote = fetch_standard_bank_usd_rate()
         print(json.dumps({
             "ok": True,
             "source": quote["source_url"],
