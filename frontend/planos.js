@@ -118,6 +118,36 @@ function getToken() {
     return localStorage.getItem("access_token") || localStorage.getItem("token") || sessionStorage.getItem("access_token") || sessionStorage.getItem("token");
 }
 
+function clearStoredSession() {
+    ["access_token", "accessToken", "token", "auth_token", "authToken", "jwt", "jwt_token", "user"].forEach(key => {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+    });
+}
+
+async function validateSession(token) {
+    if (!token) return false;
+    try {
+        const response = await fetch(`${API_BASE_URL}/auth/me`, {
+            headers: { "Authorization": `Bearer ${token}` },
+            cache: "no-store"
+        });
+        if (!response.ok) return false;
+        const data = await response.json();
+        return Boolean(data?.user?.id || data?.id);
+    } catch {
+        return false;
+    }
+}
+
+async function requireValidSession() {
+    const token = getToken();
+    if (!token) return false;
+    const valid = await validateSession(token);
+    if (!valid) clearStoredSession();
+    return valid;
+}
+
 function escapeHTML(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -190,8 +220,15 @@ async function initPage() {
         }
         renderPlans(plansData.plans);
 
-        // Dados pessoais e métodos de pagamento só são consultados após login.
+        // A presença de um token no navegador não prova que a sessão continua válida.
         if (!token) return;
+        if (!(await validateSession(token))) {
+            clearStoredSession();
+            if (logoutButton) logoutButton.hidden = true;
+            if (subStatusText) subStatusText.textContent = "Consulta os planos livremente. Inicia sessão para subscrever.";
+            showMessage("A sessão expirou. Inicia sessão novamente para subscrever.", "info");
+            return;
+        }
 
         // Nunca permitir o envio com opções estáticas ou desactualizadas do HTML.
         configuredPaymentMethods = [];
@@ -287,7 +324,7 @@ function renderPlans(plans) {
 
     // Eventos de clique nos botões de subscrição
     document.querySelectorAll(".select-plan-btn").forEach(btn => {
-        btn.addEventListener("click", (e) => {
+        btn.addEventListener("click", async (e) => {
             const button = e.currentTarget;
             const price = parseFloat(button.dataset.price);
             if (price === 0) {
@@ -295,7 +332,7 @@ function renderPlans(plans) {
                 return;
             }
 
-            if (!getToken()) {
+            if (!(await requireValidSession())) {
                 showMessage("Cria uma conta ou inicia sessão para continuar com a subscrição.", "info");
                 window.location.href = "login.html?next=" + encodeURIComponent("planos.html");
                 return;
@@ -333,13 +370,19 @@ function renderPlans(plans) {
 // Submeter Pagamento
 if (confirmPaymentBtn) {
     confirmPaymentBtn.addEventListener("click", async () => {
-        const token = getToken();
+        let token = getToken();
         const paymentMethod = paymentMethodSelect?.value;
         const transactionReference = transactionRefInput?.value.trim() || "";
         if (!token || !selectedPlanId || !paymentMethod || !configuredPaymentMethods.some(method => method.id === paymentMethod)) {
             showMessage("Selecciona um plano e um método de pagamento configurado.", "error");
             return;
         }
+        if (!(await requireValidSession())) {
+            showMessage("A sessão não é válida. Inicia sessão para enviar um pedido de subscrição.", "info");
+            window.location.href = "login.html?next=" + encodeURIComponent("planos.html");
+            return;
+        }
+        token = getToken();
 
         confirmPaymentBtn.disabled = true;
         confirmPaymentBtn.textContent = "A processar...";
