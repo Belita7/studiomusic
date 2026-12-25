@@ -14,13 +14,13 @@ const API_BASE_URL = "https://studiomusic.onrender.com";
 const LOGIN_ENDPOINT = `${API_BASE_URL}/auth/login`;
 const PROFILE_ENDPOINT = `${API_BASE_URL}/auth/me`;
 
-const USER_PAGE = "index.html";
+const USER_PAGE = "studio.html";
 const ADMIN_PAGE = "admin.html";
 
 // Destino permitido para o fluxo de publicação da Africa Music.
 // Não aceitar URLs externas vindas do parâmetro next.
 const requestedNext = new URLSearchParams(window.location.search).get("next");
-const allowedNext = new Set(["artist-dashboard.html", "studio-generator", "planos.html"]);
+const allowedNext = new Set(["artist-dashboard.html", "studio-generator", "planos.html", "studio.html"]);
 const safeNext = allowedNext.has(requestedNext) ? requestedNext : null;
 
 // Preservar o percurso de origem ao oferecer criação de conta.

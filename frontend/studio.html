@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <link rel="icon" type="image/svg+xml" href="studiomusic-icon.svg">
+    <link rel="apple-touch-icon" href="studiomusic-icon.svg">
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>StudioMusic.AI</title>
+
+    <meta name="description" content="Cria músicas completas com Inteligência Artificial. Kuduro, Semba, Kizomba, Rumba, Gospel e muito mais. StudioMusic.AI — A música começa com uma ideia.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="StudioMusic.AI">
+    <meta property="og:title" content="StudioMusic.AI — A tua música. A tua criatividade. O teu estúdio!">
+    <meta property="og:description" content="Transforma as tuas ideias em canções completas com Inteligência Artificial. Junta-te à nova geração da criação musical.">
+    <meta property="og:url" content="https://studiomusic-r63.pages.dev/">
+    <meta property="og:image" content="https://res.cloudinary.com/quvbdlgk/image/upload/v1796326313/studiomusic/pj7n2nf16u4tdywhrpk6.jpg">
+    <meta property="og:image:secure_url" content="https://res.cloudinary.com/quvbdlgk/image/upload/v1796326313/studiomusic/pj7n2nf16u4tdywhrpk6.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:alt" content="Logótipo oficial StudioMusic.AI, com símbolo laranja e nome branco e laranja sobre fundo escuro.">
+    <meta property="og:image:width" content="2048">
+    <meta property="og:image:height" content="612">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="StudioMusic.AI — A tua música. A tua criatividade.">
+    <meta name="twitter:description" content="Cria músicas completas com Inteligência Artificial. A música começa com uma ideia.">
+    <meta name="twitter:image" content="https://res.cloudinary.com/quvbdlgk/image/upload/v1796326313/studiomusic/pj7n2nf16u4tdywhrpk6.jpg">
+
+    <!-- Preparar ligação às fontes para reduzir o atraso dos ícones. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <!-- Material Icons -->
+    <link
+        href="https://fonts.googleapis.com/icon?family=Material+Icons"
+        rel="stylesheet"
+    >
+
+    <!-- CSS -->
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="theme.css">
+</head>
+
+<body>
+
+    <!-- =========================================================
+         OVERLAY DO MENU
+    ========================================================== -->
+    <div
+        id="menuOverlay"
+        class="menu-overlay"
+        onclick="closeSidebar()"
+    ></div>
+
+
+    <!-- =========================================================
+         MENU LATERAL
+    ========================================================== -->
+    <aside id="sidebar" class="sidebar">
+
+        <div class="sidebar-header">
+
+            <div class="brand">
+                <img class="brand-icon" src="studiomusic-icon.svg" alt="StudioMusic.AI">
+
+                <div class="brand-text">
+                    <strong>StudioMusic</strong>
+                    <span>.AI</span>
+                </div>
+            </div>
+
+            <button
+                type="button"
+                class="sidebar-close"
+                onclick="closeSidebar()"
+                aria-label="Fechar menu">
+                <span class="material-icons">close</span>
+            </button>
+
+        </div>
+        <!-- MENU -->
+        <nav class="sidebar-nav">
+
+            <button
+                type="button"
+                class="nav-item active"
+                data-page="criar"
+                onclick="showPage('criar'); closeSidebar();">
+                <span class="material-icons">auto_awesome</span>
+                <span>Criar música</span>
+            </button>
+
+            <button
+                type="button"
+                class="nav-item"
+                data-page="musicas"
+                onclick="showPage('musicas'); closeSidebar();">
+                <span class="material-icons">library_music</span>
+                <span>Minhas músicas</span>
+            </button>
+
+            <button
+                type="button"
+                class="nav-item"
+                data-page="favoritos"
+                onclick="showPage('favoritos'); closeSidebar();">
+                <span class="material-icons">favorite_border</span>
+                <span>Favoritos</span>
+            </button>
+               
+            <button
+                type="button"
+                class="nav-item"
+                data-page="historico"
+                onclick="showPage('historico'); closeSidebar();">
+                <span class="material-icons">history</span>
+                <span>Histórico</span>
+            </button>
+
+            <button type="button" class="nav-item" data-page="comunidade"
+                onclick="showPage('comunidade'); closeSidebar();">
+                <span class="material-icons">groups</span><span>Comunidade</span>
+            </button>
+
+            <button type="button" class="nav-item" data-page="pagamentos" onclick="showPage('pagamentos'); closeSidebar();">
+                <span class="material-icons">payments</span>
+                <span>Pagamentos</span>
+            </button>
+            <a href="video-ai.html" class="nav-item"><span class="material-icons">movie_creation</span><span>Video AI</span></a>
+            <a href="music-hub.html" class="nav-item"><span class="material-icons">explore</span><span>Africa Music</span></a>
+            <a href="suporte.html" class="nav-item"><span class="material-icons">support_agent</span><span>Suporte</span></a>
+
+            
+        </nav>
+        <!-- PARTE INFERIOR -->
+        <div class="sidebar-footer">
+
+            <div class="api-status">
+                <span id="apiStatusDot" class="status-dot"></span>
+
+                <div>
+                    <small>Servidor</small>
+                    <strong id="apiStatusText">Verificando...</strong>
+                </div>
+            </div>
+
+        </div>
+
+    </aside>
+    <!-- =========================================================
+         CONTEÚDO PRINCIPAL
+    ========================================================== -->
+    <main id="mainContent" class="main-content">
+        <!-- =====================================================
+             TOPBAR
+        ====================================================== -->
+        <header class="topbar">
+            <div class="topbar-left">
+                <!-- HAMBURGUER UNIVERSAL -->
+                <button
+                    id="menuButton"
+                    type="button"
+                    class="menu-button"
+                    onclick="toggleSidebar()"
+                    aria-label="Abrir menu"
+                    aria-expanded="false">
+                    <span class="material-icons">menu</span>
+                </button>
+                <div class="topbar-title">
+                    <span id="pageTitle">Criar música</span>
+                </div>
+            </div>
+            <div class="topbar-right">
+                <button
+                    type="button"
+                    class="icon-button"
+                    onclick="checkAPI()"
+                    title="Verificar servidor"
+                    aria-label="Verificar servidor">
+                    <span class="material-icons">sync</span>
+                </button>
+
+                <!-- BOTÃO DO UTILIZADOR E DROPDOWN -->
+                <div class="user-menu-container">
+                    <button
+                        id="userMenuButton"
+                        type="button"
+                        class="user-menu-button"
+                        aria-label="Menu do utilizador"
+                        aria-expanded="false">
+                        <span class="material-icons">account_circle</span>
+                        <span class="user-name"></span>
+                        <span class="material-icons">arrow_drop_down</span>
+                    </button>
+
+                    <div id="userDropdown" class="user-dropdown hidden">
+                        <a href="perfil.html" class="dropdown-item">
+                            <span class="material-icons">manage_accounts</span>
+                            <span>Meu Perfil</span>
+                        </a>
+                        <a href="suporte.html" class="dropdown-item"><span class="material-icons">support_agent</span><span>Centro de suporte</span></a>
+                        <a href="#logout" class="dropdown-item logout-item">
+                            <span class="material-icons">logout</span>
+                            <span>Terminar sessão</span>
+                        </a>
+                    </div>
+                </div>
+
+                <div class="notifications-container">
+                    <button id="notificationsButton" type="button" class="notifications-button"
+                            aria-label="Notificações" aria-expanded="false" title="Notificações">
+                        <span class="material-icons">notifications</span>
+                        <span id="notificationBadge" class="notification-badge hidden">0</span>
+                    </button>
+                    <section id="notificationsPanel" class="notifications-panel hidden" aria-label="Notificações">
+                        <div class="notifications-panel-header">
+                            <strong>Notificações</strong>
+                            <button id="markAllNotificationsRead" type="button">Marcar todas como lidas</button>
+                        </div>
+                        <div id="notificationsList" class="notifications-list" aria-live="polite">
+                            <p class="notifications-empty">A carregar notificações...</p>
+                        </div>
+                    </section>
+                </div>
+
+            </div>
+
+        </header>
+        <!-- =====================================================
+             ÁREA DAS PÁGINAS
+        ====================================================== -->
+        <section class="content">
+            <!-- =================================================
+                 PÁGINA: CRIAR MÚSICA
+            ================================================== -->
+            <section
+                id="page-criar"
+                class="page active">
+                <div class="page-header">
+                    <div>
+                        <h1>Criar música</h1>
+                        <p>
+                            Descreva a música que deseja criar.
+                        </p>
+
+                    </div>
+
+                </div>
+
+                <!-- FORMULÁRIO -->
+                <div class="music-form-card">
+                    <!-- TÍTULO -->
+                    <div class="form-group">
+
+                        <label for="title">
+                            Título
+                            <span class="optional">(opcional)</span>
+                        </label>
+
+                        <input
+                            type="text"
+                            id="title"
+                            name="title"
+                            maxlength="120"
+                            placeholder="Ex.: Meu novo amor"
+                            autocomplete="off">
+
+                    </div>
+
+                    <!-- PROMPT -->
+                    <div class="form-group">
+                        <div class="label-row">
+                            <label for="prompt">
+                                Descrição da música
+                            </label>
+                            <span
+                                id="promptCounter"
+                                class="character-counter">
+                                0 / 1024
+                            </span>
+
+                        </div>
+                        <textarea
+                            id="prompt"
+                            name="prompt"
+                            rows="7"
+                            maxlength="1024"
+                            placeholder="Descreva como deseja que a música soe: género, ritmo, instrumentos, ambiente, tipo de voz e andamento. Coloque a letra no campo próprio. Máximo: 1024 caracteres."
+                        ></textarea>
+                        <p class="field-help">
+                            Descreva o género, ritmo, instrumentos, ambiente e voz. Limite: 1024 caracteres.
+                            Se carregar um áudio de referência, a Mureka 7.6 dará prioridade ao áudio; a API não combina esse controlo com o prompt textual.
+                        </p>
+
+                    </div>
+                    <div class="form-group">
+                        <label for="style">Estilo musical (opcional)</label>
+                        <input
+                            type="text"
+                            id="style"
+                            name="style"
+                            maxlength="256"
+                            placeholder="Ex.: Ndombolo congolês, soukous, seben..."
+                        >
+                        <p class="field-help">
+                            Indica o género ou estilo principal. Será combinado com a descrição antes do envio à Mureka.
+                            Descrição + estilo: máximo de 1024 caracteres.
+                        </p>
+                    </div>
+                    <div class="form-group lyrics-group">
+                        <div class="lyrics-header">
+                            <label for="lyricsInput">
+                                <span class="material-icons">lyrics</span>
+                                Letra da música
+                            </label>
+                            <span id="lyricsCounter" class="lyrics-counter">
+                                0 caracteres
+                            </span>
+                        </div>
+                        <textarea 
+                            id="lyricsInput"
+                            name="lyrics"
+                            class="lyrics-textarea"
+                            placeholder="Escreve aqui a letra da sua música...
+                            
+                            [Introdução]
+                            Escreve a introdução...
+                            
+                            [Verso 1]
+                            Escreve o primeiro verso...
+                            
+                            [Refrão]
+                            Escreve o refrão... 
+                            
+                            [Verso 2]
+                            Escreve o segundo verso... 
+                            
+                            [Ponte] 
+                            Escreve a ponte... 
+                            
+                            [Final] 
+                            Escreve o final da música..."
+                                maxlength="10000"
+                                rows="10"
+                                spellcheck="true">
+                        </textarea>
+                        <div class="lyrics-footer">
+                            <span class="lyrics-help">Organiza a letra por versos, refrão e ponte.</span>
+                            <button type="button" id="clearLyricsBtn" class="lyrics-clear-btn">
+                                <span class="material-icons">delete_outline</span>
+                                Limpar letra
+                            </button>
+                        </div>
+                    </div>
+
+
+                    <!-- CONFIGURAÇÕES -->
+                    <div class="form-grid">
+                        <!-- MODELO DE GERAÇÃO -->
+                        <div class="form-group">
+                            <label for="model">Modelo de geração</label>
+                            <select id="model" name="model">
+                                <option value="mureka-7.6" selected>Mureka 7.6</option>
+                                <option value="mureka-9.5" disabled>Mureka 9.5 (exclusivo Premium)</option>
+                            </select>
+                            <p class="field-help" id="modelHelp">O modelo Mureka 7.6 está incluído nos planos Starter e Básico. O Mureka 9.5 é exclusivo do Premium.</p>
+                        </div>
+                        <!-- DURAÇÃO -->
+                        <div class="form-group">
+
+                            <label for="duration">
+                                Duração
+                            </label>
+
+                            <select id="duration">
+
+                                <option value="30">
+                                    30 segundos
+                                </option>
+
+                                <option value="60" selected>
+                                    1 minuto
+                                </option>
+
+                                <option value="120">
+                                    2 minutos
+                                </option>
+
+                                <option value="180">
+                                    3 minutos
+                                </option>
+
+                                <option value="240">
+                                    4 minutos
+                                </option>
+
+                                <option value="300">
+                                    5 minutos
+                                </option>
+
+                                <option value="360">
+                                    6 minutos
+                                </option>
+
+                            </select>
+
+                        </div>
+                        <!-- INSTRUMENTAL -->
+                        <div class="form-group">
+
+                            <label>
+                                Tipo
+                            </label>
+
+                            <div class="switch-container">
+
+                                <label class="switch">
+
+                                    <input
+                                        type="checkbox"
+                                        id="instrumental">
+                                    <span class="slider"></span>
+
+                                </label>
+
+                                <span>
+                                    Instrumental
+                                </span>
+
+                            </div>
+
+                        </div>
+                        <p class="field-help">
+                            No modelo Mureka 7.6, a duração é determinada automaticamente. A seleção acima não altera a duração enviada ao fornecedor.
+                        </p>
+                    </div>
+
+                    <!-- REFERÊNCIA MUSICAL -->
+                    <div class="form-group" id="musicReferenceSection">
+                        <label for="referenceAudioInput">
+                            Áudio de referência musical
+                            <span class="optional">(opcional)</span>
+                        </label>
+                        <p class="field-help">
+                            Escolha um áudio MP3 ou M4A com menos de 10 MB e até 30 segundos. No telefone, o seletor de áudio poderá oferecer gravação pelo microfone ou escolha de ficheiros. A câmara não é necessária.
+                        </p>
+                        <input type="file" id="referenceAudioInput" accept="audio/*,.mp3,.m4a" aria-label="Escolher áudio de referência">
+                        <span id="referenceAudioFileName" class="field-help" aria-live="polite">Nenhum áudio de referência selecionado.</span>
+                    </div>
+
+                    <!-- PRÉ-VISUALIZAÇÃO DE VOZ -->
+                    <div class="form-group voice-upload-section">
+                        <label for="voiceAudioInput">
+                            Pré-visualizar gravação de voz
+                            <span class="optional">(opcional)</span>
+                        </label>
+                        <p class="field-help">
+                            Este campo serve apenas para pré-visualizar o ficheiro. Não é o áudio de referência musical nem é enviado para a geração.
+                        </p>
+                        <div class="voice-upload-card">
+                            <input
+                                type="file"
+                                id="voiceAudioInput"
+                                accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/webm,.mp3,.wav,.m4a,.webm"
+                                hidden>
+                            <button
+                                type="button"
+                                id="selectVoiceBtn"
+                                class="secondary-button">
+                                <span class="material-icons">upload_file</span>
+                                <span>Adicionar minha voz</span>
+                            </button>
+                            <div
+                                id="voiceAudioInfo"
+                                class="voice-audio-info hidden">
+                                <div class="voice-file-details">
+                                    <span class="material-icons">graphi_eq</span>
+                                    <span id="voiceFileName">Nenhum áudio seleccionado</span>
+                                </div>
+                                <audio
+                                    id="voiceAudioPreview"
+                                    controls
+                                    preload="metadata">
+                                </audio>
+                                <button
+                                    type="button"
+                                    id="removeVoiceBtn"
+                                    class="secondary-button danger-button">
+
+                                    <span class="material-icons">
+                                        delete_outline
+                                    </span>
+                                    <span>Remover áudio</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- BOTÃO GERAR -->
+                    <div class="generate-area">
+
+                        <button
+                            id="generateBtn"
+                            type="button"
+                            class="primary-button generate-button">
+
+                            <span class="material-icons">
+                                auto_awesome
+                            </span>
+
+                            <span>Gerar música</span>
+
+                        </button>
+
+                    </div>
+                    <!-- STATUS -->
+                    <div
+                        id="generationStatus"
+                        class="generation-status hidden">
+                        <div class="loading-spinner"></div>
+                        <div>
+                            <strong id="statusTitle">
+                                Preparando...
+                            </strong>
+                            <p id="statusMessage">
+                                Aguarde enquanto processamos sua solicitação.
+                            </p>
+
+                        </div>
+
+                    </div>
+                    <!-- PLAYER -->
+                    <div
+                        id="audioPlayerContainer"
+                        class="audio-player-container hidden">
+                        <div class="player-header">
+                            <div class="player-icon">
+                                <span class="material-icons">
+                                    music_note
+                                </span>
+
+                            </div>
+                            <div class="player-info">
+                                <strong id="playerTitle">
+                                    Música gerada
+                                </strong>
+                                <span id="playerSubtitle">
+                                    StudioMusic.AI
+                                </span>
+
+                            </div>
+
+                        </div>
+                        <audio
+                            id="audioPlayer"
+                            controls
+                            preload="metadata"
+                        ></audio>
+                        <div class="player-actions">
+                            <button
+                                id="downloadBtn"
+                                type="button"
+                                class="secondary-button">
+
+                                <span class="material-icons">
+                                    download
+                                </span>
+                                Download
+                            </button>
+                            <button id="deletePlayerBtn"
+                            type="button"
+                            class="secondary-button danger-button">
+                            <span class="material-icons">
+                                delete
+                            </span>
+                            Eliminar música
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <!-- =================================================
+                 PÁGINA: MÚSICAS
+            ================================================== -->
+            <section
+                id="page-musicas"
+                class="page">
+                <div class="page-header">
+                    <div>
+                        <h1>Minhas músicas</h1>
+                        <p>
+                            Todas as músicas geradas no StudioMusic.AI.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        class="secondary-button"
+                        onclick="loadSongs()">
+                        <span class="material-icons">
+                            refresh
+                        </span>
+
+                        Atualizar
+
+                    </button>
+
+                </div>
+
+                <div class="search-box">
+
+                    <span class="material-icons">
+                        search
+                    </span>
+
+                    <input
+                        type="search"
+                        id="songSearch"
+                        placeholder="Pesquisar músicas..."
+                        autocomplete="off"
+                    >
+
+                </div>
+
+                <div
+                    id="songsList"
+                    class="songs-list"
+                ></div>
+                
+            </section>
+            <!-- =================================================
+                 PÁGINA: COMUNIDADE
+            ================================================== -->
+            <!--<section
+                id="page-comunidade"
+                class="page">
+                
+                <div class="page-header">
+                    <div>
+                        <h1>Comunidade</h1>
+                        <p>Descubra músicas criadas e partilhadas pelos artistas do StudioMusic.AI.
+                            </p>
+                    </div>
+                    <button 
+                        id="refreshComunityBtn"
+                        type="button"
+                        class="secondary-button">
+                        <span class="material-icons">refresh</span>
+                        <span>Actualizar</span>
+                    </button>
+                </div>
+                <!--PESQUISA-->
+                <!--<div class="search-box">
+                    <span class="material-icons">search</span>
+                    <input
+                        type="search"
+                        id="communitySearch"
+                        placeholder="Pesquisar músicas ou artistas..."
+                        autocomplete="off">
+                </div>
+                <!--LISTA DE MÚSICAS PÚBLICAS-->
+                <div
+                    id="communitySongsList"
+                    class="songs-list">
+                </div>
+            <!--</section>-->
+            <!-- Comunidade mantida carregada para preservar o áudio ao mudar de secção. -->
+            <section id="page-comunidade" class="page">
+                <div class="page-header"><div><h1>Comunidade</h1><p>Descubra e reproduza músicas partilhadas.</p></div></div>
+                <iframe id="communityAppFrame" class="community-embed-frame"
+                    src="comunidade.html?embedded=1" title="Comunidade StudioMusic.AI"
+                    loading="eager" allow="autoplay"></iframe>
+            </section>
+
+            <!-- =================================================
+                 PÁGINA: FAVORITOS
+            ================================================== -->
+            <section
+                id="page-favoritos"
+                class="page"            >
+                <div class="page-header">
+                    <div>
+                        <h1>Favoritos</h1>
+                        <p>
+                            Suas músicas favoritas.
+                        </p>
+
+                    </div>
+
+                </div>
+                <div
+                    id="favoritesList"
+                    class="songs-list"
+                ></div>
+
+            </section>
+            <!-- =================================================
+                 PÁGINA: HISTÓRICO
+            ================================================== -->
+            <section id="page-pagamentos" class="page">
+                <div class="page-header"><div><h1>Pagamentos</h1><p>Compra de planos e pagamentos P2P</p></div></div>
+                <div class="pay-card">
+                    <p class="field-help">P2P fica pendente até o administrador confirmar o recebimento. Nunca introduza dados do cartão Visa, CVV ou validade.</p>
+                    <div class="form-grid">
+                        <div class="form-group"><label for="p2pPlan">Plano</label><select id="p2pPlan"><option>A carregar planos...</option></select></div>
+                        <div class="form-group"><label for="p2pMethod">Método de pagamento</label><select id="p2pMethod"><option>A carregar métodos...</option></select></div>
+                    </div>
+                    <div id="p2pMethodDetails" class="pay-status hidden"></div>
+                    <div id="p2pUsdcDetails" class="pay-status hidden"></div>
+                    <div class="form-group"><label for="p2pReference">Referência da transação (opcional)</label><input id="p2pReference" type="text" maxlength="200" placeholder="ID / referência da transferência"></div>
+                    <button id="p2pCreate" class="primary-button" type="button">Criar pedido P2P</button>
+                    <div id="p2pStatus" class="pay-status" aria-live="polite"></div>
+                </div>
+                <div class="pay-card"><h2>Os meus pagamentos</h2><div id="p2pMyPayments">A carregar...</div></div>
+                <div id="p2pAdminPanel" class="pay-card hidden"><h2>Gestão administrativa P2P</h2><p class="field-help">Confirma apenas após verificares o recebimento real.</p><div id="p2pAdminPayments">A carregar...</div></div>
+            </section>
+            <section
+                id="page-historico"
+                class="page">
+                <div class="page-header">
+                    <div>
+                        <h1>Histórico</h1>
+                        <p>
+                            Veja suas últimas gerações.
+                        </p>
+                    </div>
+                </div>
+                <div
+                    id="historyList"
+                    class="songs-list"
+                ></div>
+
+            </section>
+
+        </section>
+
+    </main>
+    <!-- =========================================================
+         TOAST
+    ========================================================== -->
+    <!-- PLAYER GLOBAL STUDIO MUSIC -->
+    <section id="globalMusicPlayer" class="global-music-player hidden" aria-label="Leitor de música">
+        <div class="global-player-main">
+            <div class="global-player-track">
+                <div class="global-player-cover" id="globalPlayerCover"><span class="material-icons">music_note</span></div>
+                <div class="global-player-meta"><strong id="globalPlayerTitle">Nenhuma música seleccionada</strong><small id="globalPlayerArtist">StudioMusic.AI</small></div>
+            </div>
+            <div class="global-player-center">
+                <div class="global-player-buttons">
+                    <button type="button" id="globalShuffleBtn" title="Aleatório" aria-label="Aleatório"><span class="material-icons">shuffle</span></button>
+                    <button type="button" id="globalPrevBtn" title="Música anterior" aria-label="Música anterior"><span class="material-icons">skip_previous</span></button>
+                    <button type="button" id="globalBackBtn" title="Recuar 10 segundos" aria-label="Recuar 10 segundos"><span class="material-icons">replay_10</span></button>
+                    <button type="button" id="globalPlayBtn" class="global-play-button" title="Reproduzir" aria-label="Reproduzir"><span class="material-icons">play_arrow</span></button>
+                    <button type="button" id="globalForwardBtn" title="Avançar 10 segundos" aria-label="Avançar 10 segundos"><span class="material-icons">forward_10</span></button>
+                    <button type="button" id="globalNextBtn" title="Próxima música" aria-label="Próxima música"><span class="material-icons">skip_next</span></button>
+                    <button type="button" id="globalRepeatBtn" title="Repetição desligada" aria-label="Alternar repetição"><span class="material-icons">repeat</span></button>
+                </div>
+                <div class="global-player-timeline"><span id="globalCurrentTime">0:00</span><input id="globalSeek" type="range" min="0" max="1000" value="0" aria-label="Progresso da música"><span id="globalDuration">0:00</span></div>
+            </div>
+            <div class="global-player-extras">
+                <button type="button" id="globalQueueBtn" title="Abrir playlist" aria-label="Abrir playlist"><span class="material-icons">queue_music</span></button>
+                <button type="button" id="globalDownloadBtn" title="Descarregar música" aria-label="Descarregar música"><span class="material-icons">download</span></button>
+                <span class="material-icons global-volume-icon">volume_up</span><input id="globalVolume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+            </div>
+        </div>
+        <div id="globalQueuePanel" class="global-queue-panel hidden"><div class="global-queue-heading"><strong>Fila de reprodução</strong><button type="button" id="globalQueueClose" aria-label="Fechar playlist"><span class="material-icons">close</span></button></div><div id="globalQueueList" class="global-queue-list"></div></div>
+    </section>
+
+    <div
+        id="toast"
+        class="toast"
+        role="alert"
+        aria-live="polite">
+        <span
+            id="toastIcon"
+            class="material-icons"
+        >
+            info
+        </span>
+
+        <span id="toastMessage"></span>
+
+    </div>
+    <!-- =========================================================
+         JAVASCRIPT
+    ========================================================== -->
+    <script src="app.js"></script>
+<script src="admin-shortcut.js"></script>
+
+<script src="site-analytics.js"></script>
+</body>
+</html>
