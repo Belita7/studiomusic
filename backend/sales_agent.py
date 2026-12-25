@@ -1312,10 +1312,10 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         with get_connection() as connection:
             result = connection.execute("""
                 DELETE FROM sales_agent_events
-                WHERE event_type NOT LIKE '%consent%'
-                  AND event_type NOT LIKE 'email_%'
-                  AND event_type NOT LIKE 'delivery_%'
-                  AND event_type NOT LIKE 'campaign_send_%'
+                WHERE event_type NOT LIKE '%%consent%%'
+                  AND event_type NOT LIKE 'email_%%'
+                  AND event_type NOT LIKE 'delivery_%%'
+                  AND event_type NOT LIKE 'campaign_send_%%'
             """)
             deleted = result.rowcount
             connection.commit()
