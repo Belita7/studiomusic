@@ -132,20 +132,31 @@ async function validateSession(token) {
             headers: { "Authorization": `Bearer ${token}` },
             cache: "no-store"
         });
-        if (!response.ok) return false;
+        if (response.status === 401 || response.status === 403) return false;
+        if (!response.ok) return null;
         const data = await response.json();
         return Boolean(data?.user?.id || data?.id);
     } catch {
-        return false;
+        // Uma falha de rede não significa que a sessão expirou.
+        return null;
     }
+}
+
+function updateAuthNavigation(isAuthenticated) {
+    if (logoutButton) logoutButton.hidden = !isAuthenticated;
+    const loginLink = document.getElementById("plansLoginLink");
+    const registerLink = document.getElementById("plansRegisterLink");
+    if (loginLink) loginLink.hidden = isAuthenticated;
+    if (registerLink) registerLink.hidden = isAuthenticated;
 }
 
 async function requireValidSession() {
     const token = getToken();
     if (!token) return false;
     const valid = await validateSession(token);
-    if (!valid) clearStoredSession();
-    return valid;
+    if (valid === false) clearStoredSession();
+    updateAuthNavigation(valid === true);
+    return valid === true;
 }
 
 function escapeHTML(value) {
@@ -203,10 +214,10 @@ async function initPage() {
     renderExchangeRateInfo();
 
     const token = getToken();
-    if (logoutButton) logoutButton.hidden = !token;
+    updateAuthNavigation(false);
     if (subStatusText) {
         subStatusText.textContent = token
-            ? "A consultar a tua subscrição..."
+            ? "A confirmar a tua sessão..."
             : "Consulta os planos livremente. Inicia sessão apenas quando quiseres subscrever.";
     }
 
@@ -220,15 +231,23 @@ async function initPage() {
         }
         renderPlans(plansData.plans);
 
-        // A presença de um token no navegador não prova que a sessão continua válida.
+        // Confirmar a sessão no servidor antes de mostrar controlos autenticados.
         if (!token) return;
-        if (!(await validateSession(token))) {
-            clearStoredSession();
-            if (logoutButton) logoutButton.hidden = true;
-            if (subStatusText) subStatusText.textContent = "Consulta os planos livremente. Inicia sessão para subscrever.";
-            showMessage("A sessão expirou. Inicia sessão novamente para subscrever.", "info");
+        const sessionState = await validateSession(token);
+        if (sessionState !== true) {
+            if (sessionState === false) {
+                clearStoredSession();
+                if (subStatusText) subStatusText.textContent = "Consulta os planos livremente. Inicia sessão para subscrever.";
+                showMessage("A sessão expirou. Inicia sessão novamente para subscrever.", "info");
+            } else {
+                if (subStatusText) subStatusText.textContent = "Não foi possível confirmar a sessão. Podes consultar os planos; tenta novamente para subscrever.";
+                showMessage("Não foi possível verificar a sessão devido a um problema de ligação. Não terminámos a tua sessão.", "info");
+            }
+            updateAuthNavigation(false);
             return;
         }
+        updateAuthNavigation(true);
+        if (subStatusText) subStatusText.textContent = "Sessão iniciada. A consultar a tua subscrição...";
 
         // Nunca permitir o envio com opções estáticas ou desactualizadas do HTML.
         configuredPaymentMethods = [];
