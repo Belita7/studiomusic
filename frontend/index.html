@@ -30,7 +30,52 @@ section.content{padding:62px 0;border-bottom:1px solid var(--line)}.section-head
 const API="https://studiomusic.onrender.com";
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const url=v=>v&&v.startsWith("/")?API+v:(v||"");
+
 document.getElementById("year").textContent=new Date().getFullYear();
+// Reconhecer sessões activas antes de apresentar os botões de visitante.
+async function adaptHomepageForSession(){
+  const token = localStorage.getItem("access_token") || localStorage.getItem("token") ||
+    sessionStorage.getItem("access_token") || sessionStorage.getItem("token");
+  if (!token) return;
+  try {
+    const response = await fetch(API + "/auth/me", {
+      method: "GET",
+      headers: { "Authorization": "Bearer " + token, "Accept": "application/json" },
+      cache: "no-store"
+    });
+    if (response.status === 401 || response.status === 403) {
+      ["access_token","token","user"].forEach(key => {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
+      });
+      return;
+    }
+    if (!response.ok) return;
+    await response.json();
+    // Em cada grupo de acções, manter apenas um atalho para o estúdio.
+    document.querySelectorAll(".actions").forEach(group => {
+      const authLinks = Array.from(group.querySelectorAll('a[href="login.html"],a[href="register.html"]'));
+      if (!authLinks.length) return;
+      const primary = authLinks[0];
+      primary.href = "studio.html";
+      primary.textContent = "Abrir estúdio";
+      primary.classList.remove("ghost");
+      primary.classList.add("primary");
+      authLinks.slice(1).forEach(link => link.remove());
+    });
+    // O link de entrada no rodapé também passa a abrir o estúdio.
+    document.querySelectorAll('footer a[href="login.html"]').forEach(link => {
+      link.href = "studio.html";
+      link.textContent = "Abrir estúdio";
+    });
+    const ctaText = document.querySelector(".cta p");
+    if (ctaText) ctaText.textContent = "A tua sessão está activa. Continua a criar e a gerir as tuas músicas no estúdio.";
+  } catch (error) {
+    // Falhas temporárias de rede não apagam uma sessão válida.
+    console.warn("Não foi possível confirmar a sessão na página inicial:", error);
+  }
+}
+adaptHomepageForSession();
 async function loadPlans(){const host=document.getElementById("plans");try{const r=await fetch(API+"/api/plans");if(!r.ok)throw Error();const d=await r.json();const plans=Array.isArray(d.plans)?d.plans:[];host.innerHTML=plans.length?plans.slice(0,3).map(p=>'<article class="card"><div class="card-body"><span class="pill">'+(Number(p.price)===0?"GRATUITO":"PLANO")+'</span><h3>'+esc(p.name)+'</h3><div class="price">'+Number(p.price||0).toLocaleString("pt-PT")+' '+esc(p.currency||"AOA")+'</div><div class="muted">'+Number(p.duration_days||30)+' dias · '+Number(p.monthly_song_limit||0)+' músicas por período</div><p class="muted">'+esc(p.description||"Acede às ferramentas StudioMusic.AI.")+'</p><a class="btn ghost" href="planos.html">Consultar plano</a></div></article>').join(""):'<div class="empty">Não há planos disponíveis neste momento.</div>';}catch(e){host.innerHTML='<div class="empty">Não foi possível carregar os planos. <a href="planos.html">Consultar planos</a>.</div>';}}
 function trackMarkup(t){const src=url(t.audio_url||t.stream_url);const cover=url(t.cover_url||t.album_cover_url||"studiomusic-icon.svg");const download=t.download_allowed===true&&t.download_url?'<a class="icon-btn" href="'+esc(url(t.download_url))+'" download title="Descarregar música" aria-label="Descarregar"><span>⬇</span></a>':"";return '<div class="track"><img class="cover" src="'+esc(cover)+'" alt="" loading="lazy"><div class="track-meta"><strong>'+esc(t.title||"Sem título")+'</strong><small>'+esc(t.owner_name||t.artist_name||"Artista StudioMusic")+" · "+esc(t.style||t.genre||"")+'</small></div><button class="icon-btn" data-audio="'+esc(src)+'" data-title="'+esc(t.title||"Música")+'" aria-label="Reproduzir">▶</button>'+download+'</div>';}
 document.getElementById("tracks").addEventListener("click",e=>{const b=e.target.closest("[data-audio]");if(!b)return;const src=b.dataset.audio;if(!src)return;let audio=document.getElementById("publicAudio");if(!audio){audio=document.createElement("audio");audio.id="publicAudio";audio.controls=true;audio.style="width:100%;padding:10px";document.getElementById("tracks").prepend(audio);}if(audio.src===src&&!audio.paused){audio.pause();b.textContent="▶";return;}audio.src=src;audio.play().catch(()=>{audio.controls=true;});document.querySelectorAll("[data-audio]").forEach(x=>x.textContent="▶");b.textContent="Ⅱ";});
