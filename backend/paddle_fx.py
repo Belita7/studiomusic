@@ -7,16 +7,14 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
-from urllib.parse import urljoin
 
 import requests
 
 logger = logging.getLogger("studiomusic.paddle_fx")
-STANDARD_BANK_URL = os.getenv("STANDARD_BANK_RATES_URL", "https://www.standardbank.co.ao/angola/pt/particulares").strip()
+STANDARD_BANK_URL = os.getenv("STANDARD_BANK_RATES_URL", "https://www.standardbank.co.ao/file_source/Market-Data-Files/FXRates/AngolaFXRates.json").strip()
 USER_AGENT = "Mozilla/5.0 (compatible; StudioMusic.AI/1.0; FX rate reader)"
 MAX_RATE_AGE_HOURS = 72
 MIN_RATE = Decimal("100")
@@ -65,18 +63,9 @@ def parse_standard_bank_usd_rate(payload, source_url: str = STANDARD_BANK_URL) -
 
 
 def fetch_standard_bank_usd_rate(session=requests) -> dict:
-    page = session.get(
-        STANDARD_BANK_URL,
-        headers={"User-Agent": USER_AGENT, "Accept": "text/html"},
-        timeout=(8, 20),
-    )
-    page.raise_for_status()
-    match = re.search(r'(/file_source/[^"]+\.json)', page.text, re.I)
-    if not match:
-        raise ValueError("A página do Standard Bank não publicou o endereço do feed cambial.")
-    data_url = urljoin(STANDARD_BANK_URL, match.group(1))
+    """Fetch the agreed official JSON feed directly; never scrape the bank website."""
     response = session.get(
-        data_url,
+        STANDARD_BANK_URL,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
         timeout=(8, 20),
     )
@@ -85,8 +74,7 @@ def fetch_standard_bank_usd_rate(session=requests) -> dict:
         payload = response.json()
     except ValueError as exc:
         raise ValueError("O feed cambial do Standard Bank não devolveu JSON válido.") from exc
-    return parse_standard_bank_usd_rate(payload, source_url=data_url)
-
+    return parse_standard_bank_usd_rate(payload, source_url=STANDARD_BANK_URL)
 
 def ensure_paddle_fx_schema(get_connection):
     with get_connection() as connection:
