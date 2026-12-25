@@ -347,7 +347,8 @@ def _normalise_public_results(items, limit):
 
 
 def _search_public_web(query, limit=8):
-    """Search independent public indexes; a provider failure must not end prospecting."""    headers = {"User-Agent": "Mozilla/5.0 (compatible; StudioMusicProspecting/1.0)"}
+    """Search independent public indexes; a provider failure must not end prospecting."""
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; StudioMusicProspecting/1.0)"}
     failures = []
     providers = (
         ("duckduckgo_html", "https://html.duckduckgo.com/html/?q=" + quote_plus(query), "html"),
@@ -696,7 +697,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raise HTTPException(status_code=404, detail="Link de autorização inválido.")
         if row["status"] != "pending":
             raise HTTPException(status_code=410, detail="Este pedido já foi utilizado ou expirou.")
-        if row["expires_at"] <= datetime.now(timezone.utc):            raise HTTPException(status_code=410, detail="Este link expirou. Solicita um novo formulário.")
+        if row["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=410, detail="Este link expirou. Solicita um novo formulário.")
         return {"success": True, "contact_name": row["name"], "company": row["company"], "expires_at": row["expires_at"]}
 
     @router.post("/consent/{token}")
@@ -1045,7 +1047,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 if data.market == "angola":
                     queries.append(f"{term} {place} música contacto")
                 else:
-                    queries.append(f"{term} {place} music artist business")        queries = queries[:12]
+                    queries.append(f"{term} {place} music artist business")
+        queries = queries[:12]
 
         web_results = []
         for query in queries:
