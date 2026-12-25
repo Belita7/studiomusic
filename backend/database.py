@@ -2031,7 +2031,7 @@ def initialize_default_plans():
             "price": 0,
             "duration_days": 0,
             "max_song_duration": 30,
-            "monthly_song_limit": 3,
+            "monthly_song_limit": 1,
         },
         {
             "code": "starter",
@@ -2260,7 +2260,7 @@ def migrate_international_billing():
             SET
                 price = 0,
                 price_usd = 0,
-                monthly_song_limit = 3,
+                monthly_song_limit = 1,
                 updated_at = ?
             WHERE code = 'free'
         """, (now,))
