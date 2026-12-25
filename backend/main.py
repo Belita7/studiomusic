@@ -4823,6 +4823,25 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
     return {"success": True, "tracks": items}
 
 
+@app.get("/api/music-hub/download/{song_id}")
+def music_hub_download_audio(song_id: int):
+    """Download gratuito apenas de músicas concluídas e publicadas no catálogo."""
+    song = get_public_song(song_id)
+    if not song or not song.get("audio_file"):
+        raise HTTPException(status_code=404, detail="Música pública não encontrada.")
+    filename = Path(str(song["audio_file"])).name
+    file_path = (MUSIC_DIR / filename).resolve()
+    if file_path.parent != MUSIC_DIR.resolve() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Ficheiro de áudio não encontrado.")
+    import mimetypes
+    media_type = mimetypes.guess_type(filename)[0] or "audio/mpeg"
+    safe_title = re.sub(r"[^A-Za-z0-9._-]+", "-", str(song.get("title") or "studiomusic").strip()).strip("-") or "studiomusic"
+    extension = Path(filename).suffix or ".mp3"
+    return FileResponse(path=str(file_path), media_type=media_type,
+        filename=f"{safe_title}-StudioMusic.AI{extension}",
+        headers={"Cache-Control": "public, max-age=300"})
+
+
 @app.get("/api/music-hub/audio/{song_id}")
 def music_hub_inline_audio(song_id: int):
     """Entrega áudio público para reprodução em linha, sem Content-Disposition attachment."""
