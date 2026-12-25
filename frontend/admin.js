@@ -2064,6 +2064,9 @@ async function sendAdminSupportReply(event) {
    ========================================================= */
 
 async function init() {
+    const appShell = $("appShell");
+    if (appShell) appShell.hidden = true;
+
     initHamburgerMenu();
 
     // Navegação principal e acções.
@@ -2196,13 +2199,7 @@ async function init() {
     showView("overview");
 
     if (!token()) {
-        set("connectionText", "Sessão não iniciada");
-
-        toast(
-            "Inicia sessão como administrador para consultar os dados.",
-            true
-        );
-
+        window.location.replace("login.html?next=admin.html");
         return;
     }
 
@@ -2212,16 +2209,11 @@ async function init() {
         state.me = response?.user || response;
 
         if (!yes(state.me?.is_admin)) {
-            set("connectionText", "Acesso não autorizado");
-
-            toast(
-                "Esta conta não tem permissões de administrador.",
-                true
-            );
-
+            window.location.replace("index.html");
             return;
         }
 
+        if (appShell) appShell.hidden = false;
         const name = state.me.name || "Administrador";
 
         set("sidebarName", name);
@@ -2243,8 +2235,8 @@ async function init() {
         console.error("Erro ao inicializar o painel:", error);
 
         set("connectionText", "Sem ligação / sessão inválida");
-
-        toast(error.message, true);
+        localStorage.removeItem("access_token");
+        window.location.replace("login.html?next=admin.html");
     }
 }
 
