@@ -4780,7 +4780,8 @@ def music_hub_catalog(limit: int = Query(default=300, ge=1, le=500)):
         if song.get("audio_file"):
             item["audio_url"] = f"/api/music-hub/audio/{int(song['id'])}"
         item["source"] = "studiomusic"
-        item["download_allowed"] = False
+        item["download_url"] = f"/api/music-hub/download/{int(song['id'])}" if song.get("audio_file") else None
+        item["download_allowed"] = bool(song.get("audio_file"))
         items.append(item)
 
     # Músicas externas publicadas por artistas independentes.
