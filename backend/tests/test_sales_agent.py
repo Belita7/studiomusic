@@ -578,10 +578,10 @@ class SalesAgentCleanupFeatureTests(unittest.TestCase):
         route = source.split('    @router.delete("/events")', 1)[1].split("    return router", 1)[0]
         self.assertIn("Depends(admin_user)", route)
         self.assertIn("DELETE FROM sales_agent_events", route)
-        self.assertIn("event_type NOT LIKE '%consent%'", route)
-        self.assertIn("event_type NOT LIKE 'email_%'", route)
-        self.assertIn("event_type NOT LIKE 'delivery_%'", route)
-        self.assertIn("event_type NOT LIKE 'campaign_send_%'", route)
+        self.assertIn("event_type NOT LIKE '%%consent%%'", route)
+        self.assertIn("event_type NOT LIKE 'email_%%'", route)
+        self.assertIn("event_type NOT LIKE 'delivery_%%'", route)
+        self.assertIn("event_type NOT LIKE 'campaign_send_%%'", route)
 
     def test_cleanup_actions_are_visible_and_require_confirmation(self):
         html = (BACKEND.parent / "frontend" / "sales-agent.html").read_text(encoding="utf-8")
