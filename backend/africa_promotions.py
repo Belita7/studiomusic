@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
+from urllib.parse import urlparse
 from database import get_connection, get_user_by_id
 
 router = APIRouter(tags=["Africa Music - Promoções e publicidade"])
@@ -54,6 +55,11 @@ def init_africa_promo_schema():
             clicks BIGINT NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_africa_promo_active ON africa_promo_orders(status, ends_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_africa_ads_active ON africa_ads(status, ends_at)")
+        db.execute("""CREATE TABLE IF NOT EXISTS site_promo_videos (
+            id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+            video_url TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_site_promo_videos_active ON site_promo_videos(is_active, sort_order, id)")
         now = datetime.utcnow().isoformat()
         for kind in PROMO_KINDS:
             for days in PROMO_DURATIONS:
@@ -67,6 +73,13 @@ class PromoOrderCreate(BaseModel):
     payment_method: str
 class PromoPriceUpdate(BaseModel):
     prices: list[dict]
+class PromoVideoCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    description: str = Field(default="", max_length=600)
+    video_url: str = Field(min_length=10, max_length=1000)
+    sort_order: int = Field(default=0, ge=0, le=10000)
+    is_active: bool = True
+
 class AdCreate(BaseModel):
     advertiser: str = Field(min_length=2, max_length=120)
     title: str = Field(min_length=2, max_length=180)
@@ -265,3 +278,55 @@ def ad_click(ad_id:int):
     with get_connection() as db:
         db.execute("UPDATE africa_ads SET clicks=clicks+1 WHERE id=? AND status='approved'",(ad_id,))
     return {"success":True}
+
+
+def _validate_promo_video_url(value: str):
+    parsed = urlparse(value.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HTTPException(status_code=422, detail="O vídeo deve usar um endereço HTTPS.")
+    host = parsed.hostname.lower()
+    allowed_host = (host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com") or host == "vimeo.com" or host.endswith(".vimeo.com"))
+    direct_video = parsed.path.lower().endswith((".mp4", ".webm", ".ogg"))
+    if not allowed_host and not direct_video:
+        raise HTTPException(status_code=422, detail="Usa um link público do YouTube, Vimeo ou um ficheiro MP4/WebM/OGG HTTPS.")
+    return value.strip()
+
+@router.get("/api/site/promo-videos")
+def public_site_promo_videos():
+    with get_connection() as db:
+        rows = db.execute("SELECT id,title,description,video_url,sort_order FROM site_promo_videos WHERE is_active=TRUE ORDER BY sort_order ASC,id DESC LIMIT 24").fetchall()
+    return {"success": True, "videos": [dict(row) for row in rows]}
+
+@router.get("/api/admin/site/promo-videos")
+def admin_site_promo_videos(admin=Depends(_admin)):
+    with get_connection() as db:
+        rows = db.execute("SELECT * FROM site_promo_videos ORDER BY sort_order ASC,id DESC").fetchall()
+    return {"success": True, "videos": [dict(row) for row in rows]}
+
+@router.post("/api/admin/site/promo-videos")
+def create_site_promo_video(data: PromoVideoCreate, admin=Depends(_admin)):
+    now = datetime.utcnow().isoformat()
+    video_url = _validate_promo_video_url(data.video_url)
+    with get_connection() as db:
+        cur = db.execute("INSERT INTO site_promo_videos (title,description,video_url,sort_order,is_active,created_at,updated_at) VALUES(?,?,?,?,?,?,?) RETURNING id", (data.title.strip(),data.description.strip(),video_url,data.sort_order,data.is_active,now,now))
+        row = cur.fetchone()
+    return {"success": True, "id": row["id"]}
+
+@router.patch("/api/admin/site/promo-videos/{video_id}")
+def update_site_promo_video(video_id: int, data: PromoVideoCreate, admin=Depends(_admin)):
+    now = datetime.utcnow().isoformat()
+    video_url = _validate_promo_video_url(data.video_url)
+    with get_connection() as db:
+        row = db.execute("SELECT id FROM site_promo_videos WHERE id=?", (video_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Vídeo promocional não encontrado.")
+        db.execute("UPDATE site_promo_videos SET title=?,description=?,video_url=?,sort_order=?,is_active=?,updated_at=? WHERE id=?", (data.title.strip(),data.description.strip(),video_url,data.sort_order,data.is_active,now,video_id))
+    return {"success": True}
+
+@router.delete("/api/admin/site/promo-videos/{video_id}")
+def delete_site_promo_video(video_id: int, admin=Depends(_admin)):
+    with get_connection() as db:
+        result = db.execute("DELETE FROM site_promo_videos WHERE id=?", (video_id,))
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Vídeo promocional não encontrado.")
+    return {"success": True}
