@@ -2608,17 +2608,13 @@ def generate_music(data: GenerateMusicRequest, user=Depends(get_current_user)):
         available = get_user_credit_balance(user["id"])
         raise HTTPException(status_code=402, detail=f"Créditos insuficientes. Saldo actual: {available}.")
 
-    # Créditos promocionais de registo/convite dão direito a uma música completa
-    # no modelo económico 7.6, sem permitir usar a oferta em modo instrumental.
+    # Créditos promocionais de registo/convite permitem música completa ou instrumental
+    # no modelo económico 7.6, com o mesmo consumo de um crédito.
     credit_source = get_credit_lot_source(credit_lot_id) if credit_lot_id is not None else None
     promotional_credit = credit_source in {"signup", "referral"}
     if promotional_credit:
         model = "mureka-7.6"
         payload["model"] = "mureka-7.6"
-        if data.instrumental:
-            if credit_lot_id is not None:
-                restore_user_credit(credit_lot_id)
-            raise HTTPException(status_code=400, detail="A música promocional é válida para uma música completa, não instrumental.")
     song_prompt = prompt or lyrics or style or "Música completa StudioMusic.AI"
     try:
         song = create_song(
