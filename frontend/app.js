@@ -374,6 +374,19 @@ function initializeEvents() {
 
     initializeVoiceUpload();
     initializeLyricsField();
+    if (instrumentalInput) {
+        const updateMusicType = () => {
+            const instrumental = instrumentalInput.checked;
+            const label = document.getElementById("musicTypeLabel");
+            if (label) label.textContent = instrumental ? "Instrumental (sem voz)" : "Música completa (com voz)";
+            const lyricsGroup = lyricsInput?.closest(".lyrics-group");
+            if (lyricsGroup) lyricsGroup.hidden = instrumental;
+            const voiceGroup = document.querySelector(".voice-upload-section");
+            if (voiceGroup) voiceGroup.hidden = instrumental;
+        };
+        instrumentalInput.addEventListener("change", updateMusicType);
+        updateMusicType();
+    }
 }
 
 
@@ -767,7 +780,7 @@ async function generateMusic() {
     const title = titleInput?.value.trim() || "";
     const durationValue = durationInput?.value || "";
     const instrumental = instrumentalInput?.checked || false;
-    const lyrics = getLyrics();
+    const lyrics = instrumental ? "" : getLyrics();
     const referenceInput = referenceAudioInput ||
         document.getElementById("sourceAudioInput") ||
         document.getElementById("audioReference");
