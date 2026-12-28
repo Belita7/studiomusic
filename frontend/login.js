@@ -426,7 +426,9 @@ async function loginUser(event) {
             ? "artist-dashboard.html"
             : (isAdministrator(user)
                 ? ADMIN_PAGE
-                : (safeNext === "planos.html" ? "planos.html" : USER_PAGE));
+                : (safeNext === "studio-generator"
+                    ? "studio-generator"
+                    : (safeNext === "planos.html" ? "planos.html" : USER_PAGE)));
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -569,7 +571,9 @@ async function finishGoogleLoginFromCallback() {
             ? "artist-dashboard.html"
             : (isAdministrator(user)
                 ? ADMIN_PAGE
-                : (safeNext === "planos.html" ? "planos.html" : USER_PAGE));
+                : (safeNext === "studio-generator"
+                    ? "studio-generator"
+                    : (safeNext === "planos.html" ? "planos.html" : USER_PAGE)));
         window.location.replace(destination);
     } catch (error) {
         showMessage(error.message || "Falha ao concluir o login Google.", "error");
