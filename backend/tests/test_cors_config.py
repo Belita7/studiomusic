@@ -6,13 +6,17 @@ import unittest
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
-from cors_config import FRONTEND_ORIGIN, build_cors_allowed_origins  # noqa: E402
+from cors_config import (
+    CUSTOM_FRONTEND_ORIGINS,
+    FRONTEND_ORIGIN,
+    build_cors_allowed_origins,
+)  # noqa: E402
 
 
 class CorsConfigurationTests(unittest.TestCase):
     def test_official_frontend_is_always_allowed(self):
         origins = build_cors_allowed_origins("production")
-        self.assertEqual(origins, [FRONTEND_ORIGIN])
+        self.assertEqual(origins, [FRONTEND_ORIGIN, *CUSTOM_FRONTEND_ORIGINS])
 
     def test_exact_preview_is_allowed_outside_production(self):
         preview = "https://pr-123.studiomusic-r63.pages.dev"
@@ -22,13 +26,18 @@ class CorsConfigurationTests(unittest.TestCase):
         self.assertIn(preview, origins)
         self.assertIn(FRONTEND_ORIGIN, origins)
 
+    def test_both_custom_domains_are_always_allowed(self):
+        origins = build_cors_allowed_origins("production")
+        for origin in CUSTOM_FRONTEND_ORIGINS:
+            self.assertIn(origin, origins)
+
     def test_preview_environment_variable_is_ignored_in_production(self):
         preview = "https://pr-123.studiomusic-r63.pages.dev"
         origins = build_cors_allowed_origins(
             "production", allowed_origins="", preview_origins=preview
         )
         self.assertNotIn(preview, origins)
-        self.assertEqual(origins, [FRONTEND_ORIGIN])
+        self.assertEqual(origins, [FRONTEND_ORIGIN, *CUSTOM_FRONTEND_ORIGINS])
 
     def test_accidental_preview_in_production_allowlist_fails_closed(self):
         preview = "https://pr-123.studiomusic-r63.pages.dev"
