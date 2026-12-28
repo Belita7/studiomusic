@@ -824,7 +824,8 @@ function renderUsers() {
                                             : "Desbloquear utilizador"
                                     ) +
                                     (!admin
-                                        ? action("delete-user", user.id, "delete", "Eliminar utilizador")
+                                        ? action("promote-user", user.id, "admin_panel_settings", "Tornar administrador") +
+                                          action("delete-user", user.id, "delete", "Eliminar utilizador")
                                         : "")
                             }
                         </div>
@@ -1787,6 +1788,20 @@ async function handleAction(name, id) {
                 is_active: activate
             })
         };
+    }
+
+    else if (name === "promote-user" && user) {
+        if (yes(user.is_admin) || Number(user.id) === Number(state.me?.id)) {
+            toast("Esta conta não pode ser promovida por esta acção.", true);
+            return;
+        }
+        config = {
+            title: "Tornar administrador",
+            message: `Confirma que pretendes conceder permissões administrativas à conta ${user.name || user.email}? A conta manterá os seus dados, créditos, músicas e subscrições.`,
+            confirmText: "Promover a administrador"
+        };
+        path = `/api/admin/users/${id}/admin`;
+        options = { method: "PATCH" };
     }
 
     else if (name === "delete-user" && user) {
