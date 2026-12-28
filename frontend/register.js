@@ -696,6 +696,17 @@ if (registerForm) {
 
 if (googleRegister) {
     googleRegister.addEventListener("click", function () {
+        hideMessage();
+
+        if (!termsInput || !termsInput.checked) {
+            showMessage(
+                "É necessário aceitar os Termos de utilização e a Política de privacidade para continuar com o Google.",
+                "error"
+            );
+            if (termsInput) termsInput.focus();
+            return;
+        }
+
         const params = new URLSearchParams();
         if (registrationNext) params.set("next", registrationNext);
         const referral = (new URLSearchParams(window.location.search).get("ref") || "").trim();
