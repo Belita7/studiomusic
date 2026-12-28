@@ -1863,11 +1863,17 @@ def google_oauth_callback(
             signing_key,
             algorithms=["RS256"],
             audience=GOOGLE_CLIENT_ID,
-            issuer=["accounts.google.com", "https://accounts.google.com"]
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+            options={
+                "require": ["exp", "iat", "iss", "aud", "sub", "nonce", "email", "email_verified"]
+            }
         )
         if not secrets.compare_digest(str(claims.get("nonce", "")), str(state_data.get("nonce", ""))):
             raise ValueError("Google nonce mismatch.")
-        if claims.get("email_verified") not in (True, "true"):
+        token_audiences = claims.get("aud")
+        if isinstance(token_audiences, list) and len(token_audiences) > 1 and claims.get("azp") != GOOGLE_CLIENT_ID:
+            raise ValueError("Google authorized party mismatch.")
+        if claims.get("email_verified") is not True:
             raise ValueError("Google email is not verified.")
 
         google_sub = str(claims.get("sub") or "").strip()
