@@ -73,12 +73,13 @@ def _ensure_reset_table():
 
 
 def _send_reset_email(email: str, reset_url: str):
-    api_key = os.getenv("RESEND_API_KEY", "").strip()
-    sender = os.getenv("PASSWORD_RESET_FROM_EMAIL", "").strip()
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("BREVO_FROM_EMAIL", "").strip()
+    sender_name = os.getenv("BREVO_FROM_NAME", "StudioMusic.AI").strip() or "StudioMusic.AI"
 
-    if not api_key or not sender:
+    if not api_key or not sender_email:
         raise RuntimeError(
-            "RESEND_API_KEY e PASSWORD_RESET_FROM_EMAIL têm de estar configuradas."
+            "BREVO_API_KEY e BREVO_FROM_EMAIL têm de estar configuradas."
         )
 
     html = f"""
@@ -99,22 +100,27 @@ def _send_reset_email(email: str, reset_url: str):
     )
 
     response = requests.post(
-        "https://api.resend.com/emails",
+        "https://api.brevo.com/v3/smtp/email",
         headers={
-            "Authorization": f"Bearer {api_key}",
+            "api-key": api_key,
             "Content-Type": "application/json",
+            "Accept": "application/json",
         },
         json={
-            "from": sender,
-            "to": [email],
+            "sender": {"name": sender_name, "email": sender_email},
+            "to": [{"email": email}],
             "subject": "Recuperar palavra-passe — StudioMusic.AI",
-            "html": html,
-            "text": text_body,
+            "htmlContent": html,
+            "textContent": text_body,
         },
         timeout=20,
     )
-    if response.status_code not in (200, 201):
-        logger.error("Resend rejeitou o envio de recuperação (HTTP %s).", response.status_code)
+    if response.status_code not in (200, 201, 202):
+        logger.error(
+            "Brevo rejeitou o envio de recuperação (HTTP %s): %s",
+            response.status_code,
+            response.text[:500],
+        )
         raise RuntimeError("O serviço de e-mail não aceitou o envio.")
     return response.json()
 
@@ -125,7 +131,7 @@ def forgot_password(data: ForgotPasswordRequest):
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=400, detail="Introduz um endereço de e-mail válido.")
 
-    if not os.getenv("RESEND_API_KEY", "").strip() or not os.getenv("PASSWORD_RESET_FROM_EMAIL", "").strip():
+    if not os.getenv("BREVO_API_KEY", "").strip() or not os.getenv("BREVO_FROM_EMAIL", "").strip():
         raise HTTPException(
             status_code=503,
             detail="O serviço de recuperação por e-mail ainda não está configurado.",
