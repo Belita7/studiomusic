@@ -691,22 +691,17 @@ if (registerForm) {
 
 
 // ============================================================
-// GOOGLE
+// GOOGLE OAUTH
 // ============================================================
 
 if (googleRegister) {
-
-    googleRegister.addEventListener(
-        "click",
-        function () {
-
-            showMessage(
-                "O registro com Google será ativado numa próxima etapa.",
-                "info"
-            );
-
-        }
-    );
+    googleRegister.addEventListener("click", function () {
+        const params = new URLSearchParams();
+        if (registrationNext) params.set("next", registrationNext);
+        const referral = (new URLSearchParams(window.location.search).get("ref") || "").trim();
+        if (/^[A-Za-z0-9_-]{3,32}$/.test(referral)) params.set("ref", referral);
+        window.location.href = `${API_BASE_URL}/auth/google?${params.toString()}`;
+    });
 }
 
 
