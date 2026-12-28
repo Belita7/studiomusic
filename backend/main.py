@@ -4395,6 +4395,35 @@ def admin_delete_user(user_id: int, admin=Depends(require_admin)):
     return {"success": True, "deleted_user_id": user_id, "message": "Conta eliminada permanentemente."}
 
 
+@app.patch("/api/admin/users/{user_id}/admin")
+def admin_promote_user(user_id: int, admin=Depends(require_admin)):
+    """Promove uma conta existente a administrador sem alterar os seus dados."""
+    if user_id == int(admin["id"]):
+        raise HTTPException(status_code=400, detail="A tua conta já é a administradora da sessão.")
+    with get_connection() as connection:
+        target = connection.execute(
+            "SELECT id, is_admin FROM users WHERE id = ? FOR UPDATE",
+            (user_id,)
+        ).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Utilizador não encontrado.")
+        if int(target.get("is_admin") or 0) == 1:
+            raise HTTPException(status_code=409, detail="Esta conta já é administradora.")
+        connection.execute(
+            "UPDATE users SET is_admin = 1, is_active = 1 WHERE id = ?",
+            (user_id,)
+        )
+    logger.warning("Conta de utilizador %s promovida a administrador por %s.",
+                   user_id, admin.get("id"))
+    return {
+        "success": True,
+        "user_id": user_id,
+        "is_admin": True,
+        "is_active": True,
+        "message": "Utilizador promovido a administrador."
+    }
+
+
 @app.patch(
     "/api/admin/users/{user_id}/active"
 )
