@@ -2,6 +2,10 @@
 from urllib.parse import urlsplit
 
 FRONTEND_ORIGIN = "https://studiomusic-r63.pages.dev"
+CUSTOM_FRONTEND_ORIGINS = (
+    "https://studiomusic.stream",
+    "https://www.studiomusic.stream",
+)
 _FRONTEND_HOST = "studiomusic-r63.pages.dev"
 
 
@@ -33,8 +37,10 @@ def build_cors_allowed_origins(
     environment = (app_env or "development").strip().lower()
     origins = _parse_origins(allowed_origins)
 
-    if FRONTEND_ORIGIN not in origins:
-        origins.append(FRONTEND_ORIGIN)
+    # Keep the Pages deployment and both verified custom-domain origins available.
+    for origin in (FRONTEND_ORIGIN, *CUSTOM_FRONTEND_ORIGINS):
+        if origin not in origins:
+            origins.append(origin)
 
     # Preview origins are explicitly opt-in and never loaded in production.
     if environment != "production":
