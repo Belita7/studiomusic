@@ -227,3 +227,84 @@ def test_google_legal_consent_helper_persists_google_method():
     sql, params = connection.statements[0]
     assert "INSERT INTO user_legal_consents" in sql
     assert params == (42, "2026-12-29", "2026-12-29", "2026-12-29T12:00:00", "google")
+
+
+def valid_link_state(user_id=42):
+    return {
+        "purpose": "google_link_state",
+        "state": "matching-state",
+        "nonce": "nonce-from-state",
+        "user_id": user_id,
+    }
+
+
+def test_google_link_start_requires_existing_password_and_sets_state_cookie(monkeypatch):
+    user = {
+        "id": 42,
+        "email": "new-user@example.com",
+        "password_hash": "stored-hash",
+        "is_active": 1,
+    }
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: user)
+    monkeypatch.setattr(main, "verify_password", lambda password, stored: password == "correct-password")
+    monkeypatch.setattr(main.jwt, "encode", lambda payload, *_args, **_kwargs: "signed-link-state")
+
+    payload = main.GoogleLinkStartRequest(
+        email="NEW-USER@example.com",
+        password="correct-password",
+    )
+    response = main.start_google_account_link(payload, oauth_request())
+
+    assert response.status_code == 200
+    assert "accounts.google.com" in response.body.decode()
+    assert any(name.lower() == b"set-cookie" and b"google_oauth_state" in value
+               for name, value in response.raw_headers)
+
+    monkeypatch.setattr(main, "verify_password", lambda *_args: False)
+    with pytest.raises(HTTPException) as exc:
+        main.start_google_account_link(payload, oauth_request())
+    assert exc.value.status_code == 401
+
+
+def test_google_link_callback_associates_matching_verified_identity(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_link_state())
+    account = {
+        "id": 42,
+        "name": "Existing User",
+        "email": "new-user@example.com",
+        "is_active": 1,
+    }
+    monkeypatch.setattr(main, "get_user_by_id", lambda _user_id: account)
+    monkeypatch.setattr(main, "get_user_by_google_sub", lambda _sub: None)
+    link_identity = Mock(return_value=True)
+    monkeypatch.setattr(main, "link_google_identity", link_identity)
+    ticket_connection = FakeConnection()
+    monkeypatch.setattr(main, "get_connection", lambda: ticket_connection)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
+    )
+
+    link_identity.assert_called_once_with(42, "google-sub-123")
+    assert "google=linked" in response.headers["location"]
+    assert "google_ticket=" in response.headers["location"]
+
+
+def test_google_link_callback_rejects_different_google_email(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_link_state())
+    account = {
+        "id": 42,
+        "name": "Existing User",
+        "email": "another-address@example.com",
+        "is_active": 1,
+    }
+    monkeypatch.setattr(main, "get_user_by_id", lambda _user_id: account)
+    link_identity = Mock(side_effect=AssertionError("Não deve associar emails diferentes"))
+    monkeypatch.setattr(main, "link_google_identity", link_identity)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
+    )
+
+    assert "google=link_email_mismatch" in response.headers["location"]
+    link_identity.assert_not_called()
