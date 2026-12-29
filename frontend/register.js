@@ -525,6 +525,7 @@ async function registerUser() {
                     name: name,
                     email: email,
                     password: password,
+                    terms_accepted: true,
                     referral_code: (new URLSearchParams(window.location.search).get("ref") || "").trim().toUpperCase() || null
                 })
             }
@@ -691,67 +692,33 @@ if (registerForm) {
 
 
 // ============================================================
-// GOOGLE
+// GOOGLE OAUTH
 // ============================================================
 
 if (googleRegister) {
+    googleRegister.addEventListener("click", function () {
+        hideMessage();
 
-    googleRegister.addEventListener(
-        "click",
-        function () {
-
+        if (!termsInput || !termsInput.checked) {
             showMessage(
-                "O registro com Google será ativado numa próxima etapa.",
-                "info"
+                "É necessário aceitar os Termos de utilização e a Política de privacidade para continuar com o Google.",
+                "error"
             );
-
+            if (termsInput) termsInput.focus();
+            return;
         }
-    );
+
+        const params = new URLSearchParams();
+        params.set("terms_accepted", "true");
+        if (registrationNext) params.set("next", registrationNext);
+        const referral = (new URLSearchParams(window.location.search).get("ref") || "").trim();
+        if (/^[A-Za-z0-9_-]{3,32}$/.test(referral)) params.set("ref", referral);
+        window.location.href = `${API_BASE_URL}/auth/google?${params.toString()}`;
+    });
 }
 
 
-// ============================================================
-// TERMOS
-// ============================================================
-
-if (termsLink) {
-
-    termsLink.addEventListener(
-        "click",
-        function (event) {
-
-            event.preventDefault();
-
-            showMessage(
-                "Os Termos de utilização serão disponibilizados nesta etapa do projeto.",
-                "info"
-            );
-
-        }
-    );
-}
-
-
-// ============================================================
-// PRIVACIDADE
-// ============================================================
-
-if (privacyLink) {
-
-    privacyLink.addEventListener(
-        "click",
-        function (event) {
-
-            event.preventDefault();
-
-            showMessage(
-                "A Política de privacidade será disponibilizada nesta etapa do projeto.",
-                "info"
-            );
-
-        }
-    );
-}
+// Os documentos legais são páginas públicas e abrem directamente pelos links.
 
 
 // ============================================================

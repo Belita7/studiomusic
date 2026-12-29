@@ -48,7 +48,7 @@ class CompatCursor:
         m = re.match(r"\s*INSERT\s+INTO\s+([a-zA-Z_][\w]*)", sql, re.I)
         if m and not re.search(r"\bRETURNING\b", sql, re.I):
             table = m.group(1).lower()
-            if table not in {"community_likes", "user_follows", "payment_webhook_events", "paddle_webhook_events", "bitpay_webhook_events", "schema_migrations", "password_reset_tokens", "referral_codes", "africa_promo_prices", "artist_profiles"}:
+            if table not in {"community_likes", "user_follows", "payment_webhook_events", "paddle_webhook_events", "bitpay_webhook_events", "schema_migrations", "password_reset_tokens", "referral_codes", "africa_promo_prices", "artist_profiles", "google_identities", "google_login_tickets"}:
                 sql = sql.rstrip().rstrip(';') + " RETURNING id"
         self._cursor.execute(sql, params or ())
         self.rowcount = self._cursor.rowcount
@@ -252,6 +252,38 @@ def init_database():
             )
         """)
         cur.execute("CREATE INDEX IF NOT EXISTS idx_signup_rewards_user ON signup_reward_grants(user_id)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS google_identities (
+                google_sub TEXT PRIMARY KEY,
+                user_id BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS google_login_tickets (
+                ticket_hash TEXT PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at TEXT NOT NULL,
+                consumed_at TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_google_login_tickets_expiry ON google_login_tickets(expires_at)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_legal_consents (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                terms_version TEXT NOT NULL,
+                privacy_version TEXT NOT NULL,
+                accepted_at TEXT NOT NULL,
+                method TEXT NOT NULL CHECK (method IN ('email', 'google')),
+                UNIQUE (user_id, terms_version, privacy_version)
+            )
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_user_legal_consents_user
+            ON user_legal_consents(user_id, accepted_at DESC)
+        """)
         cur.execute("ALTER TABLE credit_lots ADD COLUMN IF NOT EXISTS credit_source TEXT NOT NULL DEFAULT 'subscription'")
         cur.execute("""
             UPDATE credit_lots AS lots
@@ -918,13 +950,37 @@ def get_credit_lot_source(credit_lot_id: int):
 # USERS
 # ============================================================
 
+def _record_user_legal_consent(
+    connection,
+    user_id: int,
+    terms_version: str,
+    privacy_version: str,
+    accepted_at: str,
+    method: str
+):
+    """Persist the versions of the legal documents accepted at signup."""
+    if not terms_version or not privacy_version:
+        raise ValueError("Both legal document versions are required.")
+    if method not in {"email", "google"}:
+        raise ValueError("Invalid legal consent method.")
+    connection.execute("""
+        INSERT INTO user_legal_consents (
+            user_id, terms_version, privacy_version, accepted_at, method
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, terms_version, privacy_version) DO NOTHING
+    """, (user_id, terms_version, privacy_version, accepted_at, method))
+
+
 def create_user(
     name: str,
     email: str,
     password_hash: str,
     is_admin: bool = False,
     grant_signup_reward: bool = False,
-    referral_code: Optional[str] = None
+    referral_code: Optional[str] = None,
+    terms_version: Optional[str] = None,
+    privacy_version: Optional[str] = None,
+    consent_method: str = "email"
 ):
 
     created_at = datetime.utcnow().isoformat()
@@ -953,6 +1009,12 @@ def create_user(
 
         user_id = cursor.lastrowid
 
+        if terms_version and privacy_version:
+            _record_user_legal_consent(
+                connection, int(user_id), terms_version, privacy_version,
+                created_at, consent_method
+            )
+
         if grant_signup_reward:
             _grant_signup_song_credit(connection, int(user_id))
 
@@ -974,6 +1036,75 @@ def create_user(
         connection.commit()
 
         return user_id
+
+
+def create_google_user(
+    name: str,
+    email: str,
+    google_sub: str,
+    password_hash: str,
+    referral_code: Optional[str] = None,
+    terms_version: Optional[str] = None,
+    privacy_version: Optional[str] = None
+):
+    """Create a regular user, record legal consent and bind Google atomically."""
+    created_at = datetime.utcnow().isoformat()
+    try:
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute("""
+                INSERT INTO users (
+                    name, email, password_hash, is_active, is_admin, created_at
+                ) VALUES (?, ?, ?, 1, 0, ?)
+            """, (name.strip(), email.lower().strip(), password_hash, created_at))
+            user_id = int(cursor.lastrowid)
+            if terms_version and privacy_version:
+                _record_user_legal_consent(
+                    connection, user_id, terms_version, privacy_version,
+                    created_at, "google"
+                )
+            _grant_signup_song_credit(connection, user_id)
+
+            code = str(referral_code or "").strip().upper()
+            if code:
+                referral = connection.execute(
+                    "SELECT user_id FROM referral_codes WHERE code = ? FOR UPDATE",
+                    (code,)
+                ).fetchone()
+                if referral and int(referral["user_id"]) != user_id:
+                    connection.execute("""
+                        INSERT INTO user_referrals (
+                            inviter_id, invitee_id, referral_code, status, created_at
+                        ) VALUES (?, ?, ?, 'pending', ?)
+                        ON CONFLICT (invitee_id) DO NOTHING
+                    """, (int(referral["user_id"]), user_id, code, created_at))
+
+            connection.execute("""
+                INSERT INTO google_identities (google_sub, user_id, created_at)
+                VALUES (?, ?, ?)
+            """, (google_sub, user_id, created_at))
+            connection.commit()
+            return user_id
+    except psycopg2.IntegrityError:
+        # A concurrent Google signup may have inserted this email after the
+        # caller's pre-check. The transaction is rolled back by the context
+        # manager; re-check outside it and let the OAuth route show account_exists.
+        if get_user_by_email(email):
+            return None
+        raise
+
+
+def get_user_by_google_sub(google_sub: str):
+    with get_connection() as connection:
+        row = connection.execute("""
+            SELECT users.*
+            FROM users
+            INNER JOIN google_identities
+                ON google_identities.user_id = users.id
+            WHERE google_identities.google_sub = ?
+            LIMIT 1
+        """, (google_sub,)).fetchone()
+        return row_to_dict(row)
 
 
 def ensure_signup_song_credit(user_id: int):

@@ -32,7 +32,7 @@ from fastapi import (
 )
 
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from huggingface_hub import InferenceClient
 from pydantic import BaseModel, Field
@@ -42,7 +42,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 from functools import lru_cache
 from decimal import Decimal
-from urllib.parse import urlparse, urljoin, unquote
+from urllib.parse import urlparse, urljoin, unquote, urlencode
 import ipaddress
 import socket
 
@@ -78,6 +78,8 @@ from database import (
     migrate_international_billing,
     get_connection,
     create_user,
+    create_google_user,
+    get_user_by_google_sub,
     get_user_by_id,
     get_user_by_email,
     get_all_users,
@@ -406,6 +408,16 @@ MUREKA_TEST_MODE = os.getenv("MUREKA_TEST_MODE", "false").strip().lower() in {"1
 MUREKA_TEST_EMAILS = {email.strip().lower() for email in os.getenv("MUREKA_TEST_EMAILS", "").split(",") if email.strip()}
 MUREKA_TEST_MAX_GENERATIONS = max(1, min(20, int(os.getenv("MUREKA_TEST_MAX_GENERATIONS", "3"))))
 ADMIN_BOOTSTRAP_EMAIL = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "").strip().lower()
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.getenv(
+    "GOOGLE_REDIRECT_URI",
+    "https://studiomusic.onrender.com/auth/google/callback"
+).strip()
+GOOGLE_FRONTEND_URL = os.getenv(
+    "GOOGLE_FRONTEND_URL",
+    "https://studiomusic-r63.pages.dev"
+).strip().rstrip("/")
 ADMIN_BOOTSTRAP_TOKEN = os.getenv("ADMIN_BOOTSTRAP_TOKEN", "").strip()
 PUBLIC_API_BASE_URL = os.getenv("PUBLIC_API_BASE_URL", "").strip().rstrip("/")
 SOURCE_AUDIO_DIR = BASE_DIR / "source_audio"
@@ -497,9 +509,14 @@ app.add_middleware(
 # 5.MODELOS
 # ============================================================
 
+TERMS_VERSION = "2026-12-29"
+PRIVACY_VERSION = "2026-12-29"
+
+
 class RegisterRequest(BaseModel):
 
     referral_code: Optional[str] = Field(default=None, max_length=32)
+    terms_accepted: bool = False
 
     name: str = Field(
         min_length=2,
@@ -1733,6 +1750,249 @@ def bootstrap_first_admin(
 
 
 # ============================================================
+# AUTH — GOOGLE OAUTH 2.0
+# ============================================================
+
+class GoogleSessionRequest(BaseModel):
+    ticket: str = Field(min_length=32, max_length=256)
+
+
+GOOGLE_ALLOWED_NEXT = {
+    "artist-dashboard.html", "studio-generator", "planos.html", "studio.html"
+}
+
+
+def _google_login_redirect(status: str, next_page: Optional[str] = None, ticket: Optional[str] = None):
+    params = {"google": status}
+    if next_page in GOOGLE_ALLOWED_NEXT:
+        params["next"] = next_page
+    fragment = f"#google_ticket={ticket}" if ticket else ""
+    return RedirectResponse(
+        f"{GOOGLE_FRONTEND_URL}/login.html?{urlencode(params)}{fragment}",
+        status_code=303
+    )
+
+
+@app.get("/auth/google")
+def google_oauth_start(
+    next: Optional[str] = Query(default=None),
+    ref: Optional[str] = Query(default=None),
+    terms_accepted: bool = Query(default=False)
+):
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        raise HTTPException(status_code=503, detail="O login Google ainda não está configurado no servidor.")
+
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    safe_next = next if next in GOOGLE_ALLOWED_NEXT else None
+    safe_ref = ref.strip().upper() if ref and re.fullmatch(r"[A-Za-z0-9_-]{3,32}", ref.strip()) else None
+    state_cookie = jwt.encode({
+        "state": state,
+        "nonce": nonce,
+        "next": safe_next,
+        "ref": safe_ref,
+        "terms_accepted": bool(terms_accepted),
+        "terms_version": TERMS_VERSION,
+        "privacy_version": PRIVACY_VERSION,
+        "purpose": "google_oauth_state",
+        "exp": datetime.utcnow() + timedelta(minutes=10)
+    }, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "nonce": nonce,
+        "prompt": "select_account"
+    }
+    response = RedirectResponse(
+        "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params),
+        status_code=302
+    )
+    response.set_cookie(
+        key="google_oauth_state",
+        value=state_cookie,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=600,
+        path="/auth/google/callback"
+    )
+    return response
+
+
+@app.get("/auth/google/callback")
+def google_oauth_callback(
+    request: Request,
+    code: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None)
+):
+    state_cookie = request.cookies.get("google_oauth_state")
+    if error or not code or not state or not state_cookie:
+        response = _google_login_redirect("error")
+        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+        return response
+
+    try:
+        state_data = jwt.decode(
+            state_cookie,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM]
+        )
+        if state_data.get("purpose") != "google_oauth_state":
+            raise ValueError("Invalid OAuth state purpose.")
+        if not secrets.compare_digest(str(state_data.get("state", "")), state):
+            raise ValueError("OAuth state mismatch.")
+
+        token_response = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": GOOGLE_REDIRECT_URI,
+                "grant_type": "authorization_code"
+            },
+            timeout=20
+        )
+        if not token_response.ok:
+            raise ValueError("Google token exchange failed.")
+        google_tokens = token_response.json()
+        id_token = google_tokens.get("id_token")
+        if not id_token:
+            raise ValueError("Google did not return an ID token.")
+
+        jwks_client = jwt.PyJWKClient("https://www.googleapis.com/oauth2/v3/certs")
+        signing_key = jwks_client.get_signing_key_from_jwt(id_token).key
+        claims = jwt.decode(
+            id_token,
+            signing_key,
+            algorithms=["RS256"],
+            audience=GOOGLE_CLIENT_ID,
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+            options={
+                "require": ["exp", "iat", "iss", "aud", "sub", "nonce", "email", "email_verified"]
+            }
+        )
+        if not secrets.compare_digest(str(claims.get("nonce", "")), str(state_data.get("nonce", ""))):
+            raise ValueError("Google nonce mismatch.")
+        token_audiences = claims.get("aud")
+        if isinstance(token_audiences, list) and len(token_audiences) > 1 and claims.get("azp") != GOOGLE_CLIENT_ID:
+            raise ValueError("Google authorized party mismatch.")
+        if claims.get("email_verified") is not True:
+            raise ValueError("Google email is not verified.")
+
+        google_sub = str(claims.get("sub") or "").strip()
+        email = str(claims.get("email") or "").strip().lower()
+        name = str(claims.get("name") or email.split("@")[0]).strip()[:100]
+        if not google_sub or not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("Google profile is incomplete.")
+
+        user = get_user_by_google_sub(google_sub)
+        if not user:
+            existing = get_user_by_email(email)
+            if existing:
+                response = _google_login_redirect("account_exists", state_data.get("next"))
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            if state_data.get("terms_accepted") is not True:
+                response = _google_login_redirect("terms_required", state_data.get("next"))
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+
+            user_id = create_google_user(
+                name=name or "Utilizador Google",
+                email=email,
+                google_sub=google_sub,
+                password_hash=hash_password(secrets.token_urlsafe(48)),
+                referral_code=state_data.get("ref"),
+                terms_version=state_data.get("terms_version"),
+                privacy_version=state_data.get("privacy_version")
+            )
+            if user_id is None:
+                # Another request may have registered this email after the
+                # initial lookup. Do not link Google to an existing account.
+                response = _google_login_redirect("account_exists", state_data.get("next"))
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            user = get_user_by_id(user_id)
+
+        if not user or not user.get("is_active", 1):
+            response = _google_login_redirect("inactive", state_data.get("next"))
+            response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+            return response
+
+        ticket = secrets.token_urlsafe(48)
+        ticket_hash = hashlib.sha256(ticket.encode("utf-8")).hexdigest()
+        now = datetime.utcnow()
+        with get_connection() as connection:
+            connection.execute("DELETE FROM google_login_tickets WHERE expires_at < ?", (now.isoformat(),))
+            connection.execute("""
+                INSERT INTO google_login_tickets (
+                    ticket_hash, user_id, expires_at, consumed_at, created_at
+                ) VALUES (?, ?, ?, NULL, ?)
+            """, (
+                ticket_hash,
+                int(user["id"]),
+                (now + timedelta(minutes=2)).isoformat(),
+                now.isoformat()
+            ))
+
+        response = _google_login_redirect("success", state_data.get("next"), ticket)
+        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+        return response
+
+    except jwt.ExpiredSignatureError:
+        logger.warning("Estado do login Google expirado.")
+    except Exception:
+        logger.exception("Falha na autenticação Google.")
+
+    response = _google_login_redirect("error")
+    response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+    return response
+
+
+@app.post("/auth/google/session")
+def exchange_google_login_ticket(data: GoogleSessionRequest):
+    ticket_hash = hashlib.sha256(data.ticket.encode("utf-8")).hexdigest()
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        row = connection.execute("""
+            UPDATE google_login_tickets
+            SET consumed_at = ?
+            WHERE ticket_hash = ?
+              AND consumed_at IS NULL
+              AND expires_at > ?
+            RETURNING user_id
+        """, (now, ticket_hash, now)).fetchone()
+        if not row:
+            raise HTTPException(status_code=401, detail="A sessão Google expirou ou já foi utilizada. Tenta novamente.")
+        user_id = int(row["user_id"])
+        connection.commit()
+
+    user = get_user_by_id(user_id)
+    if not user or not user.get("is_active", 1):
+        raise HTTPException(status_code=403, detail="Esta conta está desactivada.")
+
+    token = create_access_token(user)
+    return {
+        "success": True,
+        "access_token": token,
+        "token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": user["id"],
+            "name": user["name"],
+            "email": user["email"],
+            "is_admin": bool(user.get("is_admin", 0))
+        }
+    }
+
+
+# ============================================================
 # AUTH — REGISTER
 # ============================================================
 
@@ -1742,6 +2002,12 @@ def bootstrap_first_admin(
 def register(
     data: RegisterRequest
 ):
+
+    if not data.terms_accepted:
+        raise HTTPException(
+            status_code=400,
+            detail="É necessário aceitar os Termos de utilização e a Política de privacidade."
+        )
 
     name = data.name.strip()
 
@@ -1778,7 +2044,10 @@ def register(
         email=email,
         password_hash=password_hash,
         grant_signup_reward=True,
-        referral_code=data.referral_code
+        referral_code=data.referral_code,
+        terms_version=TERMS_VERSION,
+        privacy_version=PRIVACY_VERSION,
+        consent_method="email"
     )
 
     user = get_user_by_id(

@@ -426,7 +426,9 @@ async function loginUser(event) {
             ? "artist-dashboard.html"
             : (isAdministrator(user)
                 ? ADMIN_PAGE
-                : (safeNext === "planos.html" ? "planos.html" : USER_PAGE));
+                : (safeNext === "studio-generator"
+                    ? "studio-generator"
+                    : (safeNext === "planos.html" ? "planos.html" : USER_PAGE)));
 
         // ====================================================
         // MENSAGEM DE SUCESSO
@@ -519,16 +521,69 @@ if (passwordInput) {
 
 
 // ============================================================
-// GOOGLE
+// GOOGLE OAUTH
 // ============================================================
 
-if (googleLoginButton) {
-
-    googleLoginButton.addEventListener("click", () => {
-
-        showMessage(
-            "O login com Google ainda não está configurado.",
-            "info"
-        );
-    });
+function startGoogleLogin() {
+    const params = new URLSearchParams();
+    if (safeNext) params.set("next", safeNext);
+    window.location.href = `${API_BASE_URL}/auth/google?${params.toString()}`;
 }
+
+async function finishGoogleLoginFromCallback() {
+    const callbackParams = new URLSearchParams(window.location.search);
+    const status = callbackParams.get("google");
+    if (!status) return;
+
+    if (status !== "success") {
+        const messages = {
+            account_exists: "Este email já tem uma conta. Entra primeiro com email e palavra-passe; por segurança, o Google não associa contas existentes automaticamente.",
+            terms_required: "Para criar uma conta com Google, volta à página de registo e aceita os Termos de utilização e a Política de privacidade.",
+            inactive: "Esta conta está desactivada. Contacta o suporte.",
+            error: "Não foi possível autenticar com Google. Tenta novamente."
+        };
+        showMessage(messages[status] || messages.error, "error");
+        return;
+    }
+
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const ticket = fragment.get("google_ticket");
+    window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+    if (!ticket) {
+        showMessage("Não foi recebido o código seguro de sessão Google. Tenta novamente.", "error");
+        return;
+    }
+
+    setLoading(true);
+    try {
+        const response = await fetch(`${API_BASE_URL}/auth/google/session`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ ticket })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !(data.access_token || data.token)) {
+            throw new Error(data.detail || "Não foi possível concluir o login Google.");
+        }
+        const token = data.access_token || data.token;
+        const user = await getAuthenticatedUser(token);
+        saveSession(token, user);
+        const destination = safeNext === "artist-dashboard.html"
+            ? "artist-dashboard.html"
+            : (isAdministrator(user)
+                ? ADMIN_PAGE
+                : (safeNext === "studio-generator"
+                    ? "studio-generator"
+                    : (safeNext === "planos.html" ? "planos.html" : USER_PAGE)));
+        window.location.replace(destination);
+    } catch (error) {
+        showMessage(error.message || "Falha ao concluir o login Google.", "error");
+    } finally {
+        setLoading(false);
+    }
+}
+
+if (googleLoginButton) {
+    googleLoginButton.addEventListener("click", startGoogleLogin);
+}
+finishGoogleLoginFromCallback();
