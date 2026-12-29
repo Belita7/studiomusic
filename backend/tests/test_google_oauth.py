@@ -1,0 +1,213 @@
+import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-signing-secret")
+os.environ.setdefault("GOOGLE_CLIENT_ID", "test-google-client-id")
+os.environ.setdefault("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
+os.environ.setdefault("GOOGLE_REDIRECT_URI", "https://example.test/auth/google/callback")
+os.environ.setdefault("GOOGLE_FRONTEND_URL", "https://example.test")
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
+
+import main
+import database
+
+
+class FakeConnection:
+    def __init__(self, rows=None):
+        self.rows = list(rows or [])
+        self.statements = []
+        self.committed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=()):
+        self.statements.append((sql, params))
+        row = self.rows.pop(0) if self.rows else None
+        return SimpleNamespace(fetchone=lambda: row)
+
+    def commit(self):
+        self.committed = True
+
+
+def oauth_request(cookie="signed-state-cookie"):
+    return Request({
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "https",
+        "path": "/auth/google/callback",
+        "raw_path": b"/auth/google/callback",
+        "query_string": b"",
+        "headers": [(b"cookie", f"google_oauth_state={cookie}".encode())],
+        "server": ("testserver", 443),
+        "client": ("127.0.0.1", 1234),
+    })
+
+
+def mock_google_exchange(monkeypatch, state_data):
+    claims = {
+        "sub": "google-sub-123",
+        "email": "new-user@example.com",
+        "name": "New User",
+        "email_verified": True,
+        "nonce": "nonce-from-state",
+        "aud": "test-google-client-id",
+    }
+    decode = Mock(side_effect=[state_data, claims])
+    monkeypatch.setattr(main.jwt, "decode", decode)
+
+    class FakeJWKClient:
+        def __init__(self, _url):
+            pass
+
+        def get_signing_key_from_jwt(self, _token):
+            return SimpleNamespace(key="fake-signing-key")
+
+    monkeypatch.setattr(main.jwt, "PyJWKClient", FakeJWKClient)
+    monkeypatch.setattr(
+        main.requests,
+        "post",
+        lambda *args, **kwargs: SimpleNamespace(ok=True, json=lambda: {"id_token": "fake-id-token"}),
+    )
+    return decode
+
+
+def valid_state(terms_accepted=True):
+    return {
+        "purpose": "google_oauth_state",
+        "state": "matching-state",
+        "nonce": "nonce-from-state",
+        "next": "studio-generator",
+        "ref": None,
+        "terms_accepted": terms_accepted,
+        "terms_version": main.TERMS_VERSION,
+        "privacy_version": main.PRIVACY_VERSION,
+    }
+
+
+def test_email_registration_requires_legal_consent():
+    payload = main.RegisterRequest(
+        name="Test User",
+        email="test@example.com",
+        password="password123",
+        terms_accepted=False,
+    )
+    with pytest.raises(HTTPException) as exc:
+        main.register(payload)
+    assert exc.value.status_code == 400
+    assert "aceitar" in exc.value.detail.lower()
+
+
+def test_google_signup_without_consent_is_rejected(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_state(terms_accepted=False))
+    monkeypatch.setattr(main, "get_user_by_google_sub", lambda _sub: None)
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: None)
+    create_user = Mock(side_effect=AssertionError("A conta não pode ser criada sem consentimento"))
+    monkeypatch.setattr(main, "create_google_user", create_user)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state"
+    )
+
+    assert "google=terms_required" in response.headers["location"]
+    create_user.assert_not_called()
+    assert any(name == "set-cookie" and b"google_oauth_state" in value
+               for name, value in response.raw_headers)
+
+
+def test_google_signup_records_accepted_document_versions(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_state(terms_accepted=True))
+    monkeypatch.setattr(main, "get_user_by_google_sub", lambda _sub: None)
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: None)
+    created = {}
+
+    def create_google_user(**kwargs):
+        created.update(kwargs)
+        return 42
+
+    monkeypatch.setattr(main, "create_google_user", create_google_user)
+    monkeypatch.setattr(
+        main, "get_user_by_id",
+        lambda user_id: {"id": user_id, "name": "New User", "email": "new-user@example.com", "is_active": 1},
+    )
+    ticket_connection = FakeConnection()
+    monkeypatch.setattr(main, "get_connection", lambda: ticket_connection)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state"
+    )
+
+    assert created["terms_version"] == main.TERMS_VERSION
+    assert created["privacy_version"] == main.PRIVACY_VERSION
+    assert created["google_sub"] == "google-sub-123"
+    assert "google=success" in response.headers["location"]
+    assert "google_login_tickets" in ticket_connection.statements[1][0]
+    assert ticket_connection.committed
+
+
+def test_existing_google_identity_can_login_without_new_consent(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_state(terms_accepted=False))
+    monkeypatch.setattr(
+        main, "get_user_by_google_sub",
+        lambda _sub: {"id": 7, "name": "Existing", "email": "existing@example.com", "is_active": 1},
+    )
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: None)
+    create_user = Mock(side_effect=AssertionError("Não deve criar outra conta"))
+    monkeypatch.setattr(main, "create_google_user", create_user)
+    ticket_connection = FakeConnection()
+    monkeypatch.setattr(main, "get_connection", lambda: ticket_connection)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state"
+    )
+
+    assert "google=success" in response.headers["location"]
+    create_user.assert_not_called()
+    assert ticket_connection.committed
+
+
+def test_google_session_ticket_is_single_use(monkeypatch):
+    connection = FakeConnection(rows=[{"user_id": 42}, None])
+    monkeypatch.setattr(main, "get_connection", lambda: connection)
+    monkeypatch.setattr(
+        main, "get_user_by_id",
+        lambda user_id: {"id": user_id, "name": "Test", "email": "test@example.com", "is_active": 1},
+    )
+    monkeypatch.setattr(main, "create_access_token", lambda _user: "test-access-token")
+    payload = main.GoogleSessionRequest(ticket="t" * 48)
+
+    result = main.exchange_google_login_ticket(payload)
+    assert result["success"] is True
+    assert result["access_token"] == "test-access-token"
+
+    with pytest.raises(HTTPException) as exc:
+        main.exchange_google_login_ticket(payload)
+    assert exc.value.status_code == 401
+
+
+def test_google_legal_consent_helper_persists_google_method():
+    connection = FakeConnection()
+    database._record_user_legal_consent(
+        connection,
+        user_id=42,
+        terms_version="2026-12-29",
+        privacy_version="2026-12-29",
+        accepted_at="2026-12-29T12:00:00",
+        method="google",
+    )
+
+    sql, params = connection.statements[0]
+    assert "INSERT INTO user_legal_consents" in sql
+    assert params == (42, "2026-12-29", "2026-12-29", "2026-12-29T12:00:00", "google")
