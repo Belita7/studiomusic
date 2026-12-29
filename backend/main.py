@@ -1991,11 +1991,7 @@ def google_oauth_callback(
                 response.delete_cookie("google_oauth_state", path="/auth/google/callback")
                 return response
             if user is None:
-                response = _google_login_redirect("terms_required", state_data.get("next"))
-                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
-                return response
-
-            user_id = create_google_user(
+                user_id = create_google_user(
                 name=name or "Utilizador Google",
                 email=email,
                 google_sub=google_sub,
