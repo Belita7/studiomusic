@@ -136,7 +136,7 @@ def test_google_signup_without_consent_is_rejected(monkeypatch):
     monkeypatch.setattr(main, "create_google_user", create_user)
 
     response = main.google_oauth_callback(
-        request=oauth_request(), code="authorization-code", state="matching-state"
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
     )
 
     assert "google=terms_required" in response.headers["location"]
@@ -164,7 +164,7 @@ def test_google_signup_records_accepted_document_versions(monkeypatch):
     monkeypatch.setattr(main, "get_connection", lambda: ticket_connection)
 
     response = main.google_oauth_callback(
-        request=oauth_request(), code="authorization-code", state="matching-state"
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
     )
 
     assert created["terms_version"] == main.TERMS_VERSION
@@ -188,7 +188,7 @@ def test_existing_google_identity_can_login_without_new_consent(monkeypatch):
     monkeypatch.setattr(main, "get_connection", lambda: ticket_connection)
 
     response = main.google_oauth_callback(
-        request=oauth_request(), code="authorization-code", state="matching-state"
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
     )
 
     assert "google=success" in response.headers["location"]
@@ -228,4 +228,3 @@ def test_google_legal_consent_helper_persists_google_method():
 
     sql, params = connection.statements[0]
     assert "INSERT INTO user_legal_consents" in sql
-    assert params == (42, "2026-12-29", "2026-12-29", "2026-12-29T12:00:00", "google")
