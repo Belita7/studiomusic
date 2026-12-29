@@ -1897,6 +1897,12 @@ def google_oauth_callback(
                 password_hash=hash_password(secrets.token_urlsafe(48)),
                 referral_code=state_data.get("ref")
             )
+            if user_id is None:
+                # Another request may have registered this email after the
+                # initial lookup. Do not link Google to an existing account.
+                response = _google_login_redirect("account_exists", state_data.get("next"))
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
             user = get_user_by_id(user_id)
 
         if not user or not user.get("is_active", 1):
