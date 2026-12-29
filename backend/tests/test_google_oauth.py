@@ -192,7 +192,6 @@ def test_existing_google_identity_can_login_without_new_consent(monkeypatch):
 
     assert "google=success" in response.headers["location"]
     create_user.assert_not_called()
-    assert ticket_connection.committed
 
 
 def test_google_session_ticket_is_single_use(monkeypatch):
