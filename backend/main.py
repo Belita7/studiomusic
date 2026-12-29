@@ -509,9 +509,14 @@ app.add_middleware(
 # 5.MODELOS
 # ============================================================
 
+TERMS_VERSION = "2026-12-29"
+PRIVACY_VERSION = "2026-12-29"
+
+
 class RegisterRequest(BaseModel):
 
     referral_code: Optional[str] = Field(default=None, max_length=32)
+    terms_accepted: bool = False
 
     name: str = Field(
         min_length=2,
@@ -1771,8 +1776,11 @@ def _google_login_redirect(status: str, next_page: Optional[str] = None, ticket:
 @app.get("/auth/google")
 def google_oauth_start(
     next: Optional[str] = Query(default=None),
-    ref: Optional[str] = Query(default=None)
+    ref: Optional[str] = Query(default=None),
+    terms_accepted: bool = Query(default=False)
 ):
+    if not terms_accepted:
+        raise HTTPException(status_code=400, detail="É necessário aceitar os Termos de utilização e a Política de privacidade.")
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=503, detail="O login Google ainda não está configurado no servidor.")
 
@@ -1785,6 +1793,9 @@ def google_oauth_start(
         "nonce": nonce,
         "next": safe_next,
         "ref": safe_ref,
+        "terms_accepted": True,
+        "terms_version": TERMS_VERSION,
+        "privacy_version": PRIVACY_VERSION,
         "purpose": "google_oauth_state",
         "exp": datetime.utcnow() + timedelta(minutes=10)
     }, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
@@ -1895,7 +1906,9 @@ def google_oauth_callback(
                 email=email,
                 google_sub=google_sub,
                 password_hash=hash_password(secrets.token_urlsafe(48)),
-                referral_code=state_data.get("ref")
+                referral_code=state_data.get("ref"),
+                terms_version=state_data.get("terms_version"),
+                privacy_version=state_data.get("privacy_version")
             )
             if user_id is None:
                 # Another request may have registered this email after the
@@ -1988,6 +2001,12 @@ def register(
     data: RegisterRequest
 ):
 
+    if not data.terms_accepted:
+        raise HTTPException(
+            status_code=400,
+            detail="É necessário aceitar os Termos de utilização e a Política de privacidade."
+        )
+
     name = data.name.strip()
 
     email = data.email.strip().lower()
@@ -2023,7 +2042,10 @@ def register(
         email=email,
         password_hash=password_hash,
         grant_signup_reward=True,
-        referral_code=data.referral_code
+        referral_code=data.referral_code,
+        terms_version=TERMS_VERSION,
+        privacy_version=PRIVACY_VERSION,
+        consent_method="email"
     )
 
     user = get_user_by_id(
