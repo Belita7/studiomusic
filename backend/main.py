@@ -1992,21 +1992,21 @@ def google_oauth_callback(
                 return response
             if user is None:
                 user_id = create_google_user(
-                name=name or "Utilizador Google",
-                email=email,
-                google_sub=google_sub,
-                password_hash=hash_password(secrets.token_urlsafe(48)),
-                referral_code=state_data.get("ref"),
-                terms_version=state_data.get("terms_version"),
-                privacy_version=state_data.get("privacy_version")
-            )
-            if user_id is None:
-                # Another request may have registered this email after the
-                # initial lookup. Do not link Google to an existing account.
-                response = _google_login_redirect("account_exists", state_data.get("next"))
-                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
-                return response
-            user = get_user_by_id(user_id)
+                    name=name or "Utilizador Google",
+                    email=email,
+                    google_sub=google_sub,
+                    password_hash=hash_password(secrets.token_urlsafe(48)),
+                    referral_code=state_data.get("ref"),
+                    terms_version=state_data.get("terms_version"),
+                    privacy_version=state_data.get("privacy_version")
+                )
+                if user_id is None:
+                    # Another request may have registered this email after the
+                    # initial lookup. Do not link Google to an existing account.
+                    response = _google_login_redirect("account_exists", state_data.get("next"))
+                    response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                    return response
+                user = get_user_by_id(user_id)
 
         if not user or not user.get("is_active", 1):
             response = _google_login_redirect("inactive", state_data.get("next"))
