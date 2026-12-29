@@ -194,6 +194,49 @@ def test_existing_google_identity_can_login_without_new_consent(monkeypatch):
     create_user.assert_not_called()
 
 
+
+def test_google_signin_links_existing_matching_email_and_logs_in(monkeypatch):
+    # Sign-in from login.html has no signup-consent flag. The verified Google
+    # email must match the existing StudioMusic account before linking.
+    mock_google_exchange(monkeypatch, valid_state(terms_accepted=False))
+    account = {
+        "id": 42,
+        "name": "Existing User",
+        "email": "new-user@example.com",
+        "is_active": 1,
+    }
+    monkeypatch.setattr(main, "get_user_by_google_sub", lambda _sub: None)
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: account)
+    monkeypatch.setattr(main, "get_user_by_id", lambda _user_id: account)
+    link_identity = Mock(return_value=True)
+    monkeypatch.setattr(main, "link_google_identity", link_identity)
+    monkeypatch.setattr(main, "get_connection", lambda: FakeConnection())
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
+    )
+
+    link_identity.assert_called_once_with(42, "google-sub-123")
+    assert "google=success" in response.headers["location"]
+    assert "google_ticket=" in response.headers["location"]
+
+
+def test_google_signup_does_not_auto_link_existing_email(monkeypatch):
+    mock_google_exchange(monkeypatch, valid_state(terms_accepted=True))
+    account = {"id": 42, "email": "new-user@example.com", "is_active": 1}
+    monkeypatch.setattr(main, "get_user_by_google_sub", lambda _sub: None)
+    monkeypatch.setattr(main, "get_user_by_email", lambda _email: account)
+    link_identity = Mock(side_effect=AssertionError("O registo não deve associar contas existentes"))
+    monkeypatch.setattr(main, "link_google_identity", link_identity)
+
+    response = main.google_oauth_callback(
+        request=oauth_request(), code="authorization-code", state="matching-state", error=None
+    )
+
+    assert "google=account_exists" in response.headers["location"]
+    link_identity.assert_not_called()
+
+
 def test_google_session_ticket_is_single_use(monkeypatch):
     connection = FakeConnection(rows=[{"user_id": 42}, None])
     monkeypatch.setattr(main, "get_connection", lambda: connection)
