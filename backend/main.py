@@ -1779,8 +1779,6 @@ def google_oauth_start(
     ref: Optional[str] = Query(default=None),
     terms_accepted: bool = Query(default=False)
 ):
-    if not terms_accepted:
-        raise HTTPException(status_code=400, detail="É necessário aceitar os Termos de utilização e a Política de privacidade.")
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=503, detail="O login Google ainda não está configurado no servidor.")
 
@@ -1793,7 +1791,7 @@ def google_oauth_start(
         "nonce": nonce,
         "next": safe_next,
         "ref": safe_ref,
-        "terms_accepted": True,
+        "terms_accepted": bool(terms_accepted),
         "terms_version": TERMS_VERSION,
         "privacy_version": PRIVACY_VERSION,
         "purpose": "google_oauth_state",
@@ -1898,6 +1896,10 @@ def google_oauth_callback(
             existing = get_user_by_email(email)
             if existing:
                 response = _google_login_redirect("account_exists", state_data.get("next"))
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            if state_data.get("terms_accepted") is not True:
+                response = _google_login_redirect("terms_required", state_data.get("next"))
                 response.delete_cookie("google_oauth_state", path="/auth/google/callback")
                 return response
 
