@@ -58,7 +58,7 @@ def oauth_request(cookie="signed-state-cookie"):
 
 
 def mock_google_exchange(monkeypatch, state_data):
-    monkeypatch.setattr(main.logger, "exception", lambda _message: traceback.print_exc())
+    monkeypatch.setattr(main.logger, "exception", lambda *args, **kwargs: print("CALLBACK EXCEPTION:", traceback.format_exc(), flush=True))
     claims = {
         "sub": "google-sub-123",
         "email": "new-user@example.com",
