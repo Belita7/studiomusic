@@ -65,6 +65,51 @@ function hideMessage() {
     loginMessage.className = "message";
 }
 
+async function startGoogleAccountLink(button) {
+    const email = emailInput?.value.trim();
+    const password = passwordInput?.value;
+    if (!email || !password) {
+        showMessage("Introduz o email da conta StudioMusic.AI e a palavra-passe actual antes de associar o Google.");
+        emailInput?.focus();
+        return;
+    }
+
+    button.disabled = true;
+    button.textContent = "A preparar associação...";
+    try {
+        const response = await fetch(`${API_BASE_URL}/auth/google/link/start`, {
+            method: "POST",
+            credentials: "include",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify({ email, password })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.authorization_url) {
+            throw new Error(data.detail || "Não foi possível iniciar a associação Google.");
+        }
+        window.location.assign(data.authorization_url);
+    } catch (error) {
+        showMessage(error.message || "Falha ao iniciar a associação Google.");
+        button.disabled = false;
+        button.textContent = "Associar esta conta Google";
+    }
+}
+
+function showGoogleLinkAction() {
+    if (!loginMessage) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "google-button";
+    button.style.marginTop = "12px";
+    button.textContent = "Associar esta conta Google";
+    button.addEventListener("click", () => startGoogleAccountLink(button));
+    loginMessage.appendChild(document.createElement("br"));
+    loginMessage.appendChild(button);
+}
+
 
 // ============================================================
 // MOSTRAR / OCULTAR PASSWORD
@@ -535,15 +580,21 @@ async function finishGoogleLoginFromCallback() {
     const status = callbackParams.get("google");
     if (!status) return;
 
-    if (status !== "success") {
+    if (status !== "success" && status !== "linked") {
         const messages = {
-            account_exists: "Este email já tem uma conta. Entra primeiro com email e palavra-passe; por segurança, o Google não associa contas existentes automaticamente.",
+            account_exists: "Este email já tem uma conta. Introduz abaixo a palavra-passe dessa conta para associares o Google com segurança.",
+            link_email_mismatch: "O email verificado pelo Google não corresponde ao email da conta StudioMusic.AI. Escolhe a mesma conta Google.",
+            google_already_linked: "Esta conta Google já está associada a outra conta StudioMusic.AI.",
             terms_required: "Para criar uma conta com Google, volta à página de registo e aceita os Termos de utilização e a Política de privacidade.",
             inactive: "Esta conta está desactivada. Contacta o suporte.",
             error: "Não foi possível autenticar com Google. Tenta novamente."
         };
         showMessage(messages[status] || messages.error, "error");
+        if (status === "account_exists") showGoogleLinkAction();
         return;
+    }
+    if (status === "linked") {
+        showMessage("Conta Google associada com sucesso! A iniciar sessão...", "success");
     }
 
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
