@@ -17,6 +17,7 @@ on:
     paths:
       - "backend/main.py"
       - "backend/database.py"
+      - "backend/tests/**"
       - "frontend/login.js"
       - "frontend/register.js"
       - ".github/workflows/google-oauth-validation.yml"
@@ -57,7 +58,7 @@ jobs:
           GOOGLE_CLIENT_SECRET: test-google-client-secret
           GOOGLE_REDIRECT_URI: https://example.test/auth/google/callback
           GOOGLE_FRONTEND_URL: https://example.test
-        run: PYTHONPATH=backend pytest -q backend/tests/test_google_oauth.py
+        run: PYTHONPATH=backend pytest -q -s backend/tests/test_google_oauth.py
 
       - name: Check JavaScript syntax
         run: node --check frontend/login.js && node --check frontend/register.js
