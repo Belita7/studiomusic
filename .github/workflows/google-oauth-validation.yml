@@ -1,0 +1,49 @@
+name: Google OAuth validation
+
+on:
+  push:
+    branches:
+      - feature/google-oauth-login
+    paths:
+      - "backend/main.py"
+      - "backend/database.py"
+      - "frontend/login.js"
+      - "frontend/register.js"
+      - ".github/workflows/google-oauth-validation.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/main.py"
+      - "backend/database.py"
+      - "frontend/login.js"
+      - "frontend/register.js"
+      - ".github/workflows/google-oauth-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: Validate Python and JavaScript syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check Python syntax
+        run: python -m py_compile backend/main.py backend/database.py
+
+      - name: Check JavaScript syntax
+        run: node --check frontend/login.js && node --check frontend/register.js
