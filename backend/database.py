@@ -1002,36 +1002,44 @@ def create_google_user(
 ):
     """Create a regular user and bind the verified Google subject atomically."""
     created_at = datetime.utcnow().isoformat()
-    with get_connection() as connection:
-        cursor = connection.cursor()
-        cursor.execute("""
-            INSERT INTO users (
-                name, email, password_hash, is_active, is_admin, created_at
-            ) VALUES (?, ?, ?, 1, 0, ?)
-        """, (name.strip(), email.lower().strip(), password_hash, created_at))
-        user_id = int(cursor.lastrowid)
-        _grant_signup_song_credit(connection, user_id)
+    try:
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute("""
+                INSERT INTO users (
+                    name, email, password_hash, is_active, is_admin, created_at
+                ) VALUES (?, ?, ?, 1, 0, ?)
+            """, (name.strip(), email.lower().strip(), password_hash, created_at))
+            user_id = int(cursor.lastrowid)
+            _grant_signup_song_credit(connection, user_id)
 
-        code = str(referral_code or "").strip().upper()
-        if code:
-            referral = connection.execute(
-                "SELECT user_id FROM referral_codes WHERE code = ? FOR UPDATE",
-                (code,)
-            ).fetchone()
-            if referral and int(referral["user_id"]) != user_id:
-                connection.execute("""
-                    INSERT INTO user_referrals (
-                        inviter_id, invitee_id, referral_code, status, created_at
-                    ) VALUES (?, ?, ?, 'pending', ?)
-                    ON CONFLICT (invitee_id) DO NOTHING
-                """, (int(referral["user_id"]), user_id, code, created_at))
+            code = str(referral_code or "").strip().upper()
+            if code:
+                referral = connection.execute(
+                    "SELECT user_id FROM referral_codes WHERE code = ? FOR UPDATE",
+                    (code,)
+                ).fetchone()
+                if referral and int(referral["user_id"]) != user_id:
+                    connection.execute("""
+                        INSERT INTO user_referrals (
+                            inviter_id, invitee_id, referral_code, status, created_at
+                        ) VALUES (?, ?, ?, 'pending', ?)
+                        ON CONFLICT (invitee_id) DO NOTHING
+                    """, (int(referral["user_id"]), user_id, code, created_at))
 
-        connection.execute("""
-            INSERT INTO google_identities (google_sub, user_id, created_at)
-            VALUES (?, ?, ?)
-        """, (google_sub, user_id, created_at))
-        connection.commit()
-        return user_id
+            connection.execute("""
+                INSERT INTO google_identities (google_sub, user_id, created_at)
+                VALUES (?, ?, ?)
+            """, (google_sub, user_id, created_at))
+            connection.commit()
+            return user_id
+    except psycopg2.IntegrityError:
+        # A concurrent Google signup may have inserted this email after the
+        # caller's pre-check. The transaction is rolled back by the context
+        # manager; re-check outside it and let the OAuth route show account_exists.
+        if get_user_by_email(email):
+            return None
+        raise
 
 
 def get_user_by_google_sub(google_sub: str):
