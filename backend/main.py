@@ -1969,30 +1969,44 @@ def google_oauth_callback(
         if not user and state_data.get("purpose") != "google_link_state":
             existing = get_user_by_email(email)
             if existing:
-                response = _google_login_redirect("account_exists", state_data.get("next"))
-                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
-                return response
-            if state_data.get("terms_accepted") is not True:
+                # A login started from the sign-in page has no signup consent flag.
+                # A verified Google email may safely authenticate and link that same
+                # email account; the signup page must never take this path.
+                if state_data.get("terms_accepted") is not True:
+                    if not existing.get("is_active", 1):
+                        response = _google_login_redirect("inactive", state_data.get("next"))
+                        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                        return response
+                    if not link_google_identity(int(existing["id"]), google_sub):
+                        response = _google_login_redirect("google_already_linked", state_data.get("next"))
+                        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                        return response
+                    user = get_user_by_id(int(existing["id"]))
+                else:
+                    response = _google_login_redirect("account_exists", state_data.get("next"))
+                    response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                    return response
+            if user is None and state_data.get("terms_accepted") is not True:
                 response = _google_login_redirect("terms_required", state_data.get("next"))
                 response.delete_cookie("google_oauth_state", path="/auth/google/callback")
                 return response
-
-            user_id = create_google_user(
-                name=name or "Utilizador Google",
-                email=email,
-                google_sub=google_sub,
-                password_hash=hash_password(secrets.token_urlsafe(48)),
-                referral_code=state_data.get("ref"),
-                terms_version=state_data.get("terms_version"),
-                privacy_version=state_data.get("privacy_version")
-            )
-            if user_id is None:
-                # Another request may have registered this email after the
-                # initial lookup. Do not link Google to an existing account.
-                response = _google_login_redirect("account_exists", state_data.get("next"))
-                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
-                return response
-            user = get_user_by_id(user_id)
+            if user is None:
+                user_id = create_google_user(
+                    name=name or "Utilizador Google",
+                    email=email,
+                    google_sub=google_sub,
+                    password_hash=hash_password(secrets.token_urlsafe(48)),
+                    referral_code=state_data.get("ref"),
+                    terms_version=state_data.get("terms_version"),
+                    privacy_version=state_data.get("privacy_version")
+                )
+                if user_id is None:
+                    # Another request may have registered this email after the
+                    # initial lookup. Do not link Google to an existing account.
+                    response = _google_login_redirect("account_exists", state_data.get("next"))
+                    response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                    return response
+                user = get_user_by_id(user_id)
 
         if not user or not user.get("is_active", 1):
             response = _google_login_redirect("inactive", state_data.get("next"))
