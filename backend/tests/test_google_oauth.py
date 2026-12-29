@@ -228,3 +228,4 @@ def test_google_legal_consent_helper_persists_google_method():
 
     sql, params = connection.statements[0]
     assert "INSERT INTO user_legal_consents" in sql
+    assert params == (42, "2026-12-29", "2026-12-29", "2026-12-29T12:00:00", "google")
