@@ -1839,9 +1839,6 @@ def start_google_account_link(data: GoogleLinkStartRequest, request: Request):
     user = get_user_by_email(email)
     if not user or not user.get("is_active", 1) or not verify_password(data.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Email ou palavra-passe incorrectos.")
-    if user.get("is_admin") and not user.get("is_active", 1):
-        raise HTTPException(status_code=403, detail="Esta conta está desactivada.")
-
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     state_cookie = jwt.encode({
@@ -1969,7 +1966,7 @@ def google_oauth_callback(
             user = get_user_by_id(int(link_user["id"]))
         else:
             user = get_user_by_google_sub(google_sub)
-        if not user:
+        if not user and state_data.get("purpose") != "google_link_state":
             existing = get_user_by_email(email)
             if existing:
                 response = _google_login_redirect("account_exists", state_data.get("next"))
