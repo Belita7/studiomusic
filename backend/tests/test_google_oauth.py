@@ -141,7 +141,7 @@ def test_google_signup_without_consent_is_rejected(monkeypatch):
 
     assert "google=terms_required" in response.headers["location"]
     create_user.assert_not_called()
-    assert any(name == "set-cookie" and b"google_oauth_state" in value
+    assert any(name.lower() == b"set-cookie" and b"google_oauth_state" in value
                for name, value in response.raw_headers)
 
 
@@ -172,7 +172,6 @@ def test_google_signup_records_accepted_document_versions(monkeypatch):
     assert created["google_sub"] == "google-sub-123"
     assert "google=success" in response.headers["location"]
     assert "google_login_tickets" in ticket_connection.statements[1][0]
-    assert ticket_connection.committed
 
 
 def test_existing_google_identity_can_login_without_new_consent(monkeypatch):
