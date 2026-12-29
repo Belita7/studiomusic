@@ -1106,6 +1106,29 @@ def get_user_by_google_sub(google_sub: str):
         """, (google_sub,)).fetchone()
         return row_to_dict(row)
 
+def link_google_identity(user_id: int, google_sub: str) -> bool:
+    """Associa uma identidade Google apenas se ambas as chaves estiverem livres."""
+    user_id = int(user_id)
+    google_sub = str(google_sub or "").strip()
+    if not google_sub:
+        return False
+
+    now = datetime.utcnow().isoformat()
+    with get_connection() as connection:
+        connection.execute("""
+            INSERT INTO google_identities (google_sub, user_id, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT DO NOTHING
+        """, (google_sub, user_id, now))
+        linked = connection.execute("""
+            SELECT 1
+            FROM google_identities
+            WHERE google_sub = ? AND user_id = ?
+            LIMIT 1
+        """, (google_sub, user_id)).fetchone()
+        connection.commit()
+        return linked is not None
+
 
 def ensure_signup_song_credit(user_id: int):
     """Grant the one-time launch song to an existing account if it has not received it."""

@@ -80,6 +80,7 @@ from database import (
     create_user,
     create_google_user,
     get_user_by_google_sub,
+    link_google_identity,
     get_user_by_id,
     get_user_by_email,
     get_all_users,
@@ -1757,6 +1758,11 @@ class GoogleSessionRequest(BaseModel):
     ticket: str = Field(min_length=32, max_length=256)
 
 
+class GoogleLinkStartRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=200)
+
+
 GOOGLE_ALLOWED_NEXT = {
     "artist-dashboard.html", "studio-generator", "planos.html", "studio.html"
 }
@@ -1823,6 +1829,50 @@ def google_oauth_start(
     return response
 
 
+@app.post("/auth/google/link/start")
+def start_google_account_link(data: GoogleLinkStartRequest, request: Request):
+    """Confirma a palavra-passe da conta e inicia a associação Google."""
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        raise HTTPException(status_code=503, detail="O login Google ainda não está configurado no servidor.")
+
+    email = data.email.strip().lower()
+    user = get_user_by_email(email)
+    if not user or not user.get("is_active", 1) or not verify_password(data.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Email ou palavra-passe incorrectos.")
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    state_cookie = jwt.encode({
+        "state": state,
+        "nonce": nonce,
+        "purpose": "google_link_state",
+        "user_id": int(user["id"]),
+        "exp": datetime.utcnow() + timedelta(minutes=10)
+    }, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "nonce": nonce,
+        "prompt": "select_account"
+    }
+    response = JSONResponse({
+        "success": True,
+        "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
+    })
+    response.set_cookie(
+        key="google_oauth_state",
+        value=state_cookie,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=600,
+        path="/auth/google/callback"
+    )
+    return response
+
+
 @app.get("/auth/google/callback")
 def google_oauth_callback(
     request: Request,
@@ -1842,7 +1892,7 @@ def google_oauth_callback(
             JWT_SECRET_KEY,
             algorithms=[JWT_ALGORITHM]
         )
-        if state_data.get("purpose") != "google_oauth_state":
+        if state_data.get("purpose") not in {"google_oauth_state", "google_link_state"}:
             raise ValueError("Invalid OAuth state purpose.")
         if not secrets.compare_digest(str(state_data.get("state", "")), state):
             raise ValueError("OAuth state mismatch.")
@@ -1891,8 +1941,32 @@ def google_oauth_callback(
         if not google_sub or not email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
             raise ValueError("Google profile is incomplete.")
 
-        user = get_user_by_google_sub(google_sub)
-        if not user:
+        if state_data.get("purpose") == "google_link_state":
+            link_user_id = state_data.get("user_id")
+            if not link_user_id:
+                raise ValueError("Google link state has no user.")
+            link_user = get_user_by_id(int(link_user_id))
+            if not link_user or not link_user.get("is_active", 1):
+                response = _google_login_redirect("inactive")
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            if str(link_user.get("email", "")).strip().lower() != email:
+                response = _google_login_redirect("link_email_mismatch")
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            already_linked = get_user_by_google_sub(google_sub)
+            if already_linked and int(already_linked["id"]) != int(link_user["id"]):
+                response = _google_login_redirect("google_already_linked")
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            if not link_google_identity(int(link_user["id"]), google_sub):
+                response = _google_login_redirect("google_already_linked")
+                response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                return response
+            user = get_user_by_id(int(link_user["id"]))
+        else:
+            user = get_user_by_google_sub(google_sub)
+        if not user and state_data.get("purpose") != "google_link_state":
             existing = get_user_by_email(email)
             if existing:
                 response = _google_login_redirect("account_exists", state_data.get("next"))
@@ -1941,7 +2015,7 @@ def google_oauth_callback(
                 now.isoformat()
             ))
 
-        response = _google_login_redirect("success", state_data.get("next"), ticket)
+        response = _google_login_redirect("linked" if state_data.get("purpose") == "google_link_state" else "success", state_data.get("next"), ticket)
         response.delete_cookie("google_oauth_state", path="/auth/google/callback")
         return response
 
