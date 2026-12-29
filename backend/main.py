@@ -1969,10 +1969,28 @@ def google_oauth_callback(
         if not user and state_data.get("purpose") != "google_link_state":
             existing = get_user_by_email(email)
             if existing:
-                response = _google_login_redirect("account_exists", state_data.get("next"))
+                # A login started from the sign-in page has no signup consent flag.
+                # A verified Google email may safely authenticate and link that same
+                # email account; the signup page must never take this path.
+                if state_data.get("terms_accepted") is not True:
+                    if not existing.get("is_active", 1):
+                        response = _google_login_redirect("inactive", state_data.get("next"))
+                        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                        return response
+                    if not link_google_identity(int(existing["id"]), google_sub):
+                        response = _google_login_redirect("google_already_linked", state_data.get("next"))
+                        response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                        return response
+                    user = get_user_by_id(int(existing["id"]))
+                else:
+                    response = _google_login_redirect("account_exists", state_data.get("next"))
+                    response.delete_cookie("google_oauth_state", path="/auth/google/callback")
+                    return response
+            if user is None and state_data.get("terms_accepted") is not True:
+                response = _google_login_redirect("terms_required", state_data.get("next"))
                 response.delete_cookie("google_oauth_state", path="/auth/google/callback")
                 return response
-            if state_data.get("terms_accepted") is not True:
+            if user is None:
                 response = _google_login_redirect("terms_required", state_data.get("next"))
                 response.delete_cookie("google_oauth_state", path="/auth/google/callback")
                 return response
