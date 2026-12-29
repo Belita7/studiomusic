@@ -58,7 +58,15 @@ def oauth_request(cookie="signed-state-cookie"):
 
 
 def mock_google_exchange(monkeypatch, state_data):
-    monkeypatch.setattr(main.logger, "exception", lambda *args, **kwargs: print("CALLBACK EXCEPTION:", traceback.format_exc(), flush=True))
+    # Print both callback exception branches: ExpiredSignatureError is handled separately.
+    monkeypatch.setattr(
+        main.logger, "exception",
+        lambda *args, **kwargs: print("CALLBACK EXCEPTION:", traceback.format_exc(), flush=True),
+    )
+    monkeypatch.setattr(
+        main.logger, "warning",
+        lambda *args, **kwargs: print("CALLBACK WARNING:", traceback.format_exc(), flush=True),
+    )
     claims = {
         "sub": "google-sub-123",
         "email": "new-user@example.com",
@@ -67,7 +75,15 @@ def mock_google_exchange(monkeypatch, state_data):
         "nonce": "nonce-from-state",
         "aud": "test-google-client-id",
     }
-    decode = Mock(side_effect=[state_data, claims])
+
+    def decode(token, *args, **kwargs):
+        print("OAUTH STEP: jwt.decode", repr(token), flush=True)
+        if token == "signed-state-cookie":
+            return state_data
+        if token == "fake-id-token":
+            return claims
+        raise AssertionError(f"jwt.decode recebeu token inesperado: {token!r}")
+
     monkeypatch.setattr(main.jwt, "decode", decode)
 
     class FakeJWKClient:
