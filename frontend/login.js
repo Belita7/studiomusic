@@ -538,6 +538,7 @@ async function finishGoogleLoginFromCallback() {
     if (status !== "success") {
         const messages = {
             account_exists: "Este email já tem uma conta. Entra primeiro com email e palavra-passe; por segurança, o Google não associa contas existentes automaticamente.",
+            terms_required: "Para criar uma conta com Google, volta à página de registo e aceita os Termos de utilização e a Política de privacidade.",
             inactive: "Esta conta está desactivada. Contacta o suporte.",
             error: "Não foi possível autenticar com Google. Tenta novamente."
         };
