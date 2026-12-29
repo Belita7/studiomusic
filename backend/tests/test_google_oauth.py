@@ -308,3 +308,22 @@ def test_google_link_callback_rejects_different_google_email(monkeypatch):
 
     assert "google=link_email_mismatch" in response.headers["location"]
     link_identity.assert_not_called()
+
+
+def test_database_google_link_helper_only_reports_matching_insert():
+    successful = FakeConnection(rows=[None, {"linked": 1}])
+    monkeypatch_connection = database.get_connection
+    try:
+        database.get_connection = lambda: successful
+        assert database.link_google_identity(42, "google-sub-123") is True
+        assert successful.committed is True
+        assert "ON CONFLICT DO NOTHING" in successful.statements[0][0]
+    finally:
+        database.get_connection = monkeypatch_connection
+
+    conflict = FakeConnection(rows=[None, None])
+    try:
+        database.get_connection = lambda: conflict
+        assert database.link_google_identity(42, "google-sub-used-elsewhere") is False
+    finally:
+        database.get_connection = monkeypatch_connection
