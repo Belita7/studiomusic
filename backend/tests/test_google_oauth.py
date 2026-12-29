@@ -1,5 +1,6 @@
 import os
 import sys
+import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -57,6 +58,7 @@ def oauth_request(cookie="signed-state-cookie"):
 
 
 def mock_google_exchange(monkeypatch, state_data):
+    monkeypatch.setattr(main.logger, "exception", lambda _message: traceback.print_exc())
     claims = {
         "sub": "google-sub-123",
         "email": "new-user@example.com",
