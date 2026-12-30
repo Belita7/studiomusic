@@ -19,7 +19,7 @@ from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Optional, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -34,13 +34,14 @@ def _smtp_configured():
 def _delivery_configured():
     return _brevo_configured() or _smtp_configured()
 
-def _send_brevo_email(to_email, to_name, subject, body):
+def _send_brevo_email(to_email, to_name, subject, body, tags=None):
     """Submit one transactional email to Brevo and return its message ID."""
     payload = {
         'sender': {'name': os.getenv('BREVO_FROM_NAME', 'StudioMusic.AI'), 'email': os.getenv('BREVO_FROM_EMAIL', '')},
         'to': [{'email': to_email, 'name': to_name}],
         'subject': subject,
         'textContent': body + "\n\nPara deixar de receber mensagens, responde a este email com 'REMOVER'.",
+        'tags': tags or ['studiomusic-sales-agent'],
     }
     request = urllib.request.Request(
         'https://api.brevo.com/v3/smtp/email',
@@ -205,6 +206,28 @@ def init_sales_agent_schema(get_connection):
             )
         """)
         connection.execute("ALTER TABLE sales_campaign_deliveries ADD COLUMN IF NOT EXISTS provider_message_id TEXT NOT NULL DEFAULT ''")
+        for column, sql_type in (
+            ('brevo_status', "TEXT NOT NULL DEFAULT ''"),
+            ('brevo_event_at', 'TIMESTAMPTZ'),
+            ('delivered_at', 'TIMESTAMPTZ'),
+            ('opened_at', 'TIMESTAMPTZ'),
+            ('clicked_at', 'TIMESTAMPTZ'),
+            ('bounced_at', 'TIMESTAMPTZ'),
+        ):
+            connection.execute(f"ALTER TABLE sales_campaign_deliveries ADD COLUMN IF NOT EXISTS {column} {sql_type}")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sales_brevo_webhook_events (
+                id BIGSERIAL PRIMARY KEY,
+                provider_message_id TEXT NOT NULL DEFAULT '',
+                recipient_email TEXT NOT NULL DEFAULT '',
+                event_type TEXT NOT NULL,
+                event_timestamp BIGINT NOT NULL DEFAULT 0,
+                payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+                received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(provider_message_id,event_type,event_timestamp)
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_brevo_events_received ON sales_brevo_webhook_events(received_at DESC)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_deliveries_status ON sales_campaign_deliveries(campaign_id,status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_leads_status ON sales_leads(status)")
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_events_created ON sales_agent_events(created_at DESC)")
@@ -509,6 +532,84 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     def admin_user(user=Depends(require_admin)):
         return user
+
+    @router.post("/webhook/brevo")
+    async def brevo_sales_webhook(request: Request, key: str = ""):
+        expected = os.getenv('SALES_AGENT_BREVO_WEBHOOK_SECRET', '').strip()
+        if not expected or not secrets.compare_digest(key, expected):
+            raise HTTPException(status_code=401, detail="Webhook não autorizado.")
+        try:
+            payload = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Payload JSON inválido.")
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Payload inválido.")
+        event_type = str(payload.get('event') or '').strip().lower()
+        message_id = str(payload.get('message-id') or payload.get('messageId') or '').strip()
+        email = str(payload.get('email') or '').strip().lower()
+        if not event_type or not message_id:
+            return {"success": True, "ignored": True, "reason": "Evento sem tipo ou identificador de mensagem."}
+        try:
+            event_timestamp = int(payload.get('ts_event') or payload.get('ts') or 0)
+        except (TypeError, ValueError):
+            event_timestamp = 0
+        normalized_message_id = message_id.strip('<>').strip()
+        event_map = {
+            'sent': 'sent', 'delivered': 'delivered',
+            'opened': 'opened', 'unique_opened': 'opened',
+            'proxy_open': 'opened', 'unique_proxy_open': 'opened',
+            'clicked': 'clicked', 'soft_bounce': 'soft_bounce',
+            'hard_bounce': 'hard_bounce', 'invalid_email': 'invalid_email',
+            'blocked': 'blocked', 'spam': 'spam', 'error': 'error',
+            'deferred': 'deferred', 'unsubscribed': 'unsubscribed',
+        }
+        normalized_event = event_map.get(event_type, event_type[:60])
+        event_at = datetime.fromtimestamp(event_timestamp, timezone.utc).isoformat() if event_timestamp else datetime.now(timezone.utc).isoformat()
+        with get_connection() as connection:
+            inserted = connection.execute("""
+                INSERT INTO sales_brevo_webhook_events
+                    (provider_message_id,recipient_email,event_type,event_timestamp,payload)
+                VALUES (?,?,?,?,?::jsonb)
+                ON CONFLICT (provider_message_id,event_type,event_timestamp) DO NOTHING
+                RETURNING id
+            """, (normalized_message_id, email, normalized_event, event_timestamp, json.dumps(payload))).fetchone()
+            if not inserted:
+                return {"success": True, "duplicate": True}
+            delivery = connection.execute("""
+                SELECT d.id,d.lead_id,d.campaign_id,d.status
+                FROM sales_campaign_deliveries d
+                JOIN sales_leads l ON l.id=d.lead_id
+                WHERE replace(replace(d.provider_message_id,'<',''),'>','')=?
+                   OR (d.provider_message_id='' AND LOWER(l.email)=?)
+                ORDER BY d.updated_at DESC LIMIT 1
+                FOR UPDATE OF d
+            """, (normalized_message_id, email)).fetchone()
+            if not delivery:
+                connection.execute("""
+                    INSERT INTO sales_agent_events (event_type,details)
+                    VALUES ('brevo_webhook_unmatched',?)
+                """, (f"Evento Brevo {normalized_event}; mensagem {normalized_message_id}; destinatário {email or 'não indicado'}.",))
+                connection.commit()
+                return {"success": True, "matched": False}
+            connection.execute("""
+                UPDATE sales_campaign_deliveries
+                SET brevo_status=?, brevo_event_at=?,
+                    delivered_at=CASE WHEN ?='delivered' THEN COALESCE(delivered_at,?::timestamptz) ELSE delivered_at END,
+                    opened_at=CASE WHEN ?='opened' THEN COALESCE(opened_at,?::timestamptz) ELSE opened_at END,
+                    clicked_at=CASE WHEN ?='clicked' THEN COALESCE(clicked_at,?::timestamptz) ELSE clicked_at END,
+                    bounced_at=CASE WHEN ? IN ('soft_bounce','hard_bounce','invalid_email','blocked','spam','error') THEN COALESCE(bounced_at,?::timestamptz) ELSE bounced_at END,
+                    updated_at=NOW()
+                WHERE id=?
+            """, (normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,delivery['id']))
+            details = f"Brevo: {normalized_event}; mensagem {normalized_message_id}."
+            if payload.get('reason'):
+                details += " Motivo: " + str(payload.get('reason'))[:300]
+            connection.execute("""
+                INSERT INTO sales_agent_events (lead_id,campaign_id,event_type,details)
+                VALUES (?,?,?,?)
+            """, (delivery['lead_id'],delivery['campaign_id'],'brevo_'+normalized_event,details))
+            connection.commit()
+        return {"success": True, "matched": True, "event": normalized_event}
 
     @router.get("/overview")
     def overview(admin=Depends(admin_user)):
@@ -877,7 +978,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 provider_message_id = ""
                 try:
                     if provider == "brevo":
-                        provider_message_id = _send_brevo_email(lead["email"], lead["name"], campaign["subject"], campaign["body"])
+                        provider_message_id = _send_brevo_email(lead["email"], lead["name"], campaign["subject"], campaign["body"], tags=['studiomusic-sales-agent', f'campaign-{campaign_id}', f'lead-{lead_id}'])
                     else:
                         smtp.send_message(message)
                         provider_message_id = ""
