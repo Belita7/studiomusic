@@ -64,6 +64,108 @@ import time
 
 logger = logging.getLogger("studiomusic")
 
+def send_user_email_notification(
+    user_id: int,
+    notification_type: str,
+    subject: str,
+    text_content: str,
+    event_key: str
+):
+    """Send a transactional user email through Brevo, with per-user preferences and idempotent logging."""
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("BREVO_FROM_EMAIL", "").strip()
+    if not api_key or not sender_email:
+        logger.warning("Email não enviado: BREVO_API_KEY ou BREVO_FROM_EMAIL não configurado.")
+        return
+
+    allowed_types = {"music_completed", "support_replies", "account_updates", "marketing"}
+    if notification_type not in allowed_types:
+        logger.warning("Tipo de email desconhecido: %s", notification_type)
+        return
+
+    try:
+        user = get_user_by_id(int(user_id))
+        if not user or not user.get("email"):
+            return
+
+        with get_connection() as connection:
+            prefs = connection.execute(
+                "SELECT * FROM user_email_preferences WHERE user_id = ?",
+                (int(user_id),)
+            ).fetchone()
+            enabled = True
+            if prefs:
+                enabled = bool(prefs.get(notification_type, notification_type != "marketing"))
+            elif notification_type == "marketing":
+                enabled = False
+            if not enabled:
+                return
+
+            cursor = connection.execute("""
+                INSERT INTO email_notification_log
+                    (event_key, user_id, notification_type, subject, status, created_at)
+                VALUES (?, ?, ?, ?, 'pending', ?)
+                ON CONFLICT (event_key) DO NOTHING
+            """, (event_key, int(user_id), notification_type, subject[:250], datetime.utcnow().isoformat()))
+            if cursor.rowcount == 0:
+                previous = connection.execute(
+                    "SELECT status FROM email_notification_log WHERE event_key = ?",
+                    (event_key,)
+                ).fetchone()
+                if not previous or previous["status"] in ("sent", "pending"):
+                    return
+                connection.execute("""
+                    UPDATE email_notification_log
+                    SET status='pending', error_message=NULL, updated_at=?
+                    WHERE event_key=?
+                """, (datetime.utcnow().isoformat(), event_key))
+            connection.commit()
+
+        payload = {
+            "sender": {
+                "name": os.getenv("BREVO_FROM_NAME", "StudioMusic.AI").strip() or "StudioMusic.AI",
+                "email": sender_email
+            },
+            "to": [{"email": user["email"], "name": user.get("name") or ""}],
+            "subject": subject,
+            "textContent": text_content,
+            "htmlContent": (
+                "<div style='font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#202124'>"
+                "<h2 style='color:#6d4aff'>StudioMusic.AI</h2>"
+                "<p>" + text_content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>") + "</p>"
+                "<p><a href='https://studiomusic.stream'>Abrir StudioMusic.AI</a></p></div>"
+            )
+        }
+        response = requests.post(
+            "https://api.brevo.com/v3/smtp/email",
+            json=payload,
+            headers={"accept": "application/json", "api-key": api_key, "content-type": "application/json"},
+            timeout=20
+        )
+        response.raise_for_status()
+        result = response.json() if response.content else {}
+        message_id = result.get("messageId")
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE email_notification_log
+                SET status='sent', provider_message_id=?, error_message=NULL, updated_at=?
+                WHERE event_key=?
+            """, (str(message_id or ""), datetime.utcnow().isoformat(), event_key))
+            connection.commit()
+        logger.info("Email transacional enviado via Brevo: tipo=%s user_id=%s", notification_type, user_id)
+    except Exception as exc:
+        logger.exception("Falha ao enviar email transacional (%s) para user_id=%s.", notification_type, user_id)
+        try:
+            with get_connection() as connection:
+                connection.execute("""
+                    UPDATE email_notification_log
+                    SET status='failed', error_message=?, updated_at=?
+                    WHERE event_key=?
+                """, (str(exc)[:1000], datetime.utcnow().isoformat(), event_key))
+                connection.commit()
+        except Exception:
+            logger.exception("Não foi possível registar a falha do email.")
+
 # ============================================================
 # 1.DATABASE
 # ============================================================
@@ -626,6 +728,11 @@ class SupportTicketCreate(BaseModel):
 
 class SupportMessageCreate(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+
+class EmailNotificationPreferencesUpdate(BaseModel):
+    music_completed: Optional[bool] = None
+    support_replies: Optional[bool] = None
+    marketing: Optional[bool] = None
 
 
 class AdminNotificationCreate(BaseModel):
@@ -1194,11 +1301,14 @@ def support_get_ticket(ticket_id: int, user=Depends(get_current_user)):
 
 
 @app.post("/api/support/tickets/{ticket_id}/messages")
-def support_send_message(ticket_id: int, data: SupportMessageCreate, user=Depends(get_current_user)):
+def support_send_message(ticket_id: int, data: SupportMessageCreate, background_tasks: BackgroundTasks, user=Depends(get_current_user)):
     now = datetime.utcnow().isoformat()
+    notification = None
     with get_connection() as connection:
         ticket = connection.execute(
-            "SELECT * FROM support_tickets WHERE id=?", (ticket_id,)
+            """SELECT t.*, u.email AS user_email, u.name AS user_name
+               FROM support_tickets t JOIN users u ON u.id=t.user_id WHERE t.id=?""",
+            (ticket_id,)
         ).fetchone()
         if not ticket:
             raise HTTPException(status_code=404, detail="Ticket não encontrado.")
@@ -1207,17 +1317,87 @@ def support_send_message(ticket_id: int, data: SupportMessageCreate, user=Depend
             raise HTTPException(status_code=404, detail="Ticket não encontrado.")
         if ticket["status"] == "closed":
             raise HTTPException(status_code=409, detail="Este ticket está fechado. Solicita à equipa que o reabra.")
-        connection.execute(
+        cursor = connection.execute(
             "INSERT INTO support_messages (ticket_id, sender_id, message, created_at) VALUES (?, ?, ?, ?)",
             (ticket_id, user["id"], data.message.strip(), now)
         )
+        message_id = cursor.lastrowid
         new_status = "waiting_user" if is_admin else "open"
         connection.execute(
             "UPDATE support_tickets SET status=?, updated_at=? WHERE id=?",
             (new_status, now, ticket_id)
         )
         connection.commit()
+        if is_admin and ticket.get("user_email"):
+            notification = (
+                int(ticket["user_id"]),
+                f"Há uma nova resposta da equipa ao teu pedido {ticket['ticket_number']} "
+                f"({ticket['subject']}).\n\n{data.message.strip()}\n\n"
+                "Entra no StudioMusic.AI e abre a área Suporte para responder."
+            )
+    if notification:
+        background_tasks.add_task(
+            send_user_email_notification,
+            notification[0],
+            "support_replies",
+            f"Nova resposta do suporte — {ticket['ticket_number']}",
+            notification[1],
+            f"support-reply-{ticket_id}-{message_id}"
+        )
     return {"success": True, "message": "Mensagem enviada."}
+
+
+@app.get("/api/notifications/email-preferences")
+def get_email_notification_preferences(user=Depends(get_current_user)):
+    with get_connection() as connection:
+        connection.execute("""
+            INSERT INTO user_email_preferences (user_id, updated_at)
+            VALUES (?, ?)
+            ON CONFLICT (user_id) DO NOTHING
+        """, (int(user["id"]), datetime.utcnow().isoformat()))
+        row = connection.execute(
+            "SELECT music_completed, support_replies, account_updates, marketing FROM user_email_preferences WHERE user_id=?",
+            (int(user["id"]),)
+        ).fetchone()
+        connection.commit()
+    return {"success": True, "preferences": {
+        "music_completed": bool(row["music_completed"]),
+        "support_replies": bool(row["support_replies"]),
+        "account_updates": bool(row["account_updates"]),
+        "marketing": bool(row["marketing"])
+    }}
+
+
+@app.patch("/api/notifications/email-preferences")
+def update_email_notification_preferences(data: EmailNotificationPreferencesUpdate, user=Depends(get_current_user)):
+    updates = data.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="Indica pelo menos uma preferência.")
+    allowed = {"music_completed", "support_replies", "marketing"}
+    if set(updates) - allowed:
+        raise HTTPException(status_code=400, detail="Preferência não permitida.")
+    with get_connection() as connection:
+        connection.execute("""
+            INSERT INTO user_email_preferences (user_id, updated_at)
+            VALUES (?, ?)
+            ON CONFLICT (user_id) DO NOTHING
+        """, (int(user["id"]), datetime.utcnow().isoformat()))
+        for key, value in updates.items():
+            connection.execute(
+                f"UPDATE user_email_preferences SET {key}=?, updated_at=? WHERE user_id=?",
+                (bool(value), datetime.utcnow().isoformat(), int(user["id"]))
+            )
+        row = connection.execute(
+            "SELECT music_completed, support_replies, account_updates, marketing FROM user_email_preferences WHERE user_id=?",
+            (int(user["id"]),)
+        ).fetchone()
+        connection.commit()
+    return {"success": True, "preferences": {
+        "music_completed": bool(row["music_completed"]),
+        "support_replies": bool(row["support_replies"]),
+        "account_updates": bool(row["account_updates"]),
+        "marketing": bool(row["marketing"])
+    }}
 
 
 @app.patch("/api/admin/support/tickets/{ticket_id}")
@@ -3087,7 +3267,7 @@ def list_user_favorites(user=Depends(get_current_user)):
 
 # ============================================================
 @app.get("/api/music/{song_id}/status")
-def get_music_generation_status(song_id: int, user=Depends(get_current_user)):
+def get_music_generation_status(song_id: int, background_tasks: BackgroundTasks, user=Depends(get_current_user)):
     song = get_song(song_id)
     if not song or (song.get("user_id") != user["id"] and not user.get("is_admin")):
         raise HTTPException(status_code=404, detail="Geração não encontrada.")
@@ -3141,7 +3321,18 @@ def get_music_generation_status(song_id: int, user=Depends(get_current_user)):
             gen_json["credit_restored"] = True
             changes["generation_json"] = json.dumps(gen_json)
 
+    was_completed = song.get("status") == "completed"
     update_song(song_id=song_id, **changes)
+    if changes.get("status") == "completed" and not was_completed and song.get("user_id"):
+        background_tasks.add_task(
+            send_user_email_notification,
+            int(song["user_id"]),
+            "music_completed",
+            "A tua música está pronta!",
+            f"A tua música \"{song.get('title') or 'Nova música'}\" foi gerada com sucesso. "
+            "Já podes ouvi-la e descarregá-la na tua biblioteca StudioMusic.AI.",
+            f"music-completed-{song_id}"
+        )
     refreshed = get_song(song_id)
     if refreshed and refreshed.get("status") == "completed" and not refreshed.get("cover_url"):
         refreshed = ensure_song_cover(refreshed)
