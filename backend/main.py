@@ -95,7 +95,7 @@ def send_user_email_notification(
             ).fetchone()
             enabled = True
             if prefs:
-                enabled = bool(prefs.get(notification_type, notification_type != "marketing"))
+                enabled = bool(prefs[notification_type]) if notification_type in prefs else notification_type != "marketing"
             elif notification_type == "marketing":
                 enabled = False
             if not enabled:
