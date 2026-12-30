@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /
+
+Disallow: /admin.html
+Disallow: /admin-promo-videos.html
+Disallow: /sales-agent.html
+Disallow: /sales-consent.html
+Disallow: /login.html
+Disallow: /register.html
+Disallow: /forgot-password.html
+Disallow: /reset-password.html
+Disallow: /perfil.html
+Disallow: /pagamentos.html
+Disallow: /artist-dashboard.html
+Disallow: /upload-social-logo.html
+
+Sitemap: https://studiomusic.stream/sitemap.xml
