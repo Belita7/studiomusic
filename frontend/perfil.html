@@ -607,6 +607,43 @@
 
         </section>
 
+        <!-- NOTIFICAÇÕES POR EMAIL -->
+        <section class="profile-section" id="emailNotifications">
+            <div class="section-heading">
+                <div>
+                    <h2>Notificações por email</h2>
+                    <p>Escolhe os avisos que queres receber no endereço associado à tua conta.</p>
+                </div>
+                <span class="material-icons section-heading-icon">mark_email_unread</span>
+            </div>
+            <div class="security-option">
+                <div class="security-option-info">
+                    <div class="security-option-icon"><span class="material-icons">music_note</span></div>
+                    <div><h3>Músicas concluídas</h3><p>Recebe um email quando a tua música estiver pronta.</p></div>
+                </div>
+                <label><input type="checkbox" id="emailMusicCompleted" checked> Ativar</label>
+            </div>
+            <div class="security-option">
+                <div class="security-option-info">
+                    <div class="security-option-icon"><span class="material-icons">support_agent</span></div>
+                    <div><h3>Respostas do suporte</h3><p>Recebe um email quando a equipa responder aos teus pedidos.</p></div>
+                </div>
+                <label><input type="checkbox" id="emailSupportReplies" checked> Ativar</label>
+            </div>
+            <div class="security-option">
+                <div class="security-option-info">
+                    <div class="security-option-icon"><span class="material-icons">campaign</span></div>
+                    <div><h3>Novidades e campanhas</h3><p>Recebe notícias, novidades e ofertas do StudioMusic.AI. Desativado por defeito.</p></div>
+                </div>
+                <label><input type="checkbox" id="emailMarketing"> Ativar</label>
+            </div>
+            <p class="profile-form-message" id="emailPreferencesMessage" aria-live="polite"></p>
+            <button type="button" class="btn btn-primary" id="saveEmailPreferences">
+                <span class="material-icons">save</span> Guardar preferências
+            </button>
+            <small>Os avisos essenciais de segurança e funcionamento da conta podem continuar a ser enviados.</small>
+        </section>
+
         <!-- SEGURANÇA -->
         <section class="profile-section">
 
