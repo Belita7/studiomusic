@@ -445,6 +445,27 @@ def init_database():
         )""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created ON user_notifications(user_id, created_at DESC, id DESC)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_unread ON user_notifications(user_id) WHERE read_at IS NULL")
+        cur.execute("""CREATE TABLE IF NOT EXISTS user_email_preferences (
+            user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            music_completed BOOLEAN NOT NULL DEFAULT TRUE,
+            support_replies BOOLEAN NOT NULL DEFAULT TRUE,
+            account_updates BOOLEAN NOT NULL DEFAULT TRUE,
+            marketing BOOLEAN NOT NULL DEFAULT FALSE,
+            updated_at TEXT NOT NULL
+        )""")
+        cur.execute("""CREATE TABLE IF NOT EXISTS email_notification_log (
+            id BIGSERIAL PRIMARY KEY,
+            event_key TEXT NOT NULL UNIQUE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            notification_type TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            provider_message_id TEXT,
+            error_message TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_email_notification_log_user ON email_notification_log(user_id, created_at DESC)")
 
 def backfill_active_subscription_credits(connection, user_id: int, now: str):
     """Atribui uma única vez créditos a assinaturas activas antigas.
