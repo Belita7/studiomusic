@@ -1008,7 +1008,18 @@ async function loadReferralProgram() {
 
     try {
         const data = await apiRequest("/api/referrals/me", { method: "GET" });
-        const inviteUrl = String(data.invite_url || "").trim();
+        const rawInviteUrl = String(data.invite_url || "").trim();
+        let inviteUrl = "";
+        if (rawInviteUrl) {
+            try {
+                const invite = new URL(rawInviteUrl, "https://studiomusic.stream");
+                invite.protocol = "https:";
+                invite.host = "studiomusic.stream";
+                inviteUrl = invite.toString();
+            } catch (error) {
+                console.error("Link de convite inválido:", error);
+            }
+        }
         linkInput.value = inviteUrl;
         if (total) total.textContent = formatNumber(data.total_invites || 0);
         if (qualified) qualified.textContent = formatNumber(data.qualified_invites || 0);
