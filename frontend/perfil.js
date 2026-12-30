@@ -2547,6 +2547,49 @@ window.location.href = "login.html";
 }
 
 /* ============================================================
+PREFERÊNCIAS DE NOTIFICAÇÃO POR EMAIL
+============================================================ */
+
+async function loadEmailPreferences() {
+    const response = await apiRequest("/api/notifications/email-preferences", { method: "GET" });
+    const preferences = response?.preferences || {};
+    const music = document.getElementById("emailMusicCompleted");
+    const support = document.getElementById("emailSupportReplies");
+    const marketing = document.getElementById("emailMarketing");
+    if (music) music.checked = preferences.music_completed !== false;
+    if (support) support.checked = preferences.support_replies !== false;
+    if (marketing) marketing.checked = preferences.marketing === true;
+}
+
+async function saveEmailPreferences() {
+    const button = document.getElementById("saveEmailPreferences");
+    const message = document.getElementById("emailPreferencesMessage");
+    if (!button || !message) return;
+    button.disabled = true;
+    message.textContent = "A guardar...";
+    try {
+        await apiRequest("/api/notifications/email-preferences", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                music_completed: Boolean(document.getElementById("emailMusicCompleted")?.checked),
+                support_replies: Boolean(document.getElementById("emailSupportReplies")?.checked),
+                marketing: Boolean(document.getElementById("emailMarketing")?.checked)
+            })
+        });
+        message.textContent = "Preferências guardadas com sucesso.";
+        message.classList.add("success");
+        message.classList.remove("error");
+    } catch (error) {
+        message.textContent = error.message || "Não foi possível guardar as preferências.";
+        message.classList.add("error");
+        message.classList.remove("success");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+/* ============================================================
 21. EVENTOS
 ============================================================ */
 
@@ -2645,6 +2688,12 @@ if (profileElements.profileForm) {
     );
 }
 
+// Guardar preferências de email
+const saveEmailPreferencesButton = document.getElementById("saveEmailPreferences");
+if (saveEmailPreferencesButton) {
+    saveEmailPreferencesButton.addEventListener("click", saveEmailPreferences);
+}
+
 // Alterar palavra-passe
 if (profileElements.changePasswordButton) {
 
@@ -2706,6 +2755,11 @@ registerProfileEvents();
  */
 
 await loadProfile();
+try {
+    await loadEmailPreferences();
+} catch (error) {
+    console.warn("Não foi possível carregar as preferências de email:", error.message);
+}
 
 }
 
