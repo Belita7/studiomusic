@@ -446,7 +446,8 @@ def init_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created ON user_notifications(user_id, created_at DESC, id DESC)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_user_notifications_unread ON user_notifications(user_id) WHERE read_at IS NULL")
         cur.execute("""CREATE TABLE IF NOT EXISTS user_email_preferences (
-            user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
             music_completed BOOLEAN NOT NULL DEFAULT TRUE,
             support_replies BOOLEAN NOT NULL DEFAULT TRUE,
             account_updates BOOLEAN NOT NULL DEFAULT TRUE,
