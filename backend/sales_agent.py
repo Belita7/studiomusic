@@ -555,11 +555,14 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             event_timestamp = 0
         normalized_message_id = message_id.strip('<>').strip()
         event_map = {
-            'sent': 'sent', 'delivered': 'delivered',
-            'opened': 'opened', 'unique_opened': 'opened',
-            'proxy_open': 'opened', 'unique_proxy_open': 'opened',
-            'clicked': 'clicked', 'soft_bounce': 'soft_bounce',
-            'hard_bounce': 'hard_bounce', 'invalid_email': 'invalid_email',
+            'sent': 'sent', 'request': 'sent', 'delivered': 'delivered',
+            'opened': 'opened', 'unique_opened': 'opened', 'uniqueopened': 'opened',
+            'first_opening': 'opened', 'proxy_open': 'opened', 'proxyopen': 'opened',
+            'unique_proxy_open': 'opened', 'uniqueproxyopen': 'opened',
+            'clicked': 'clicked', 'click': 'clicked',
+            'soft_bounce': 'soft_bounce', 'softbounce': 'soft_bounce',
+            'hard_bounce': 'hard_bounce', 'hardbounce': 'hard_bounce',
+            'invalid_email': 'invalid_email', 'invalid': 'invalid_email',
             'blocked': 'blocked', 'spam': 'spam', 'error': 'error',
             'deferred': 'deferred', 'unsubscribed': 'unsubscribed',
         }
