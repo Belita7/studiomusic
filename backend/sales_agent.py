@@ -1066,9 +1066,18 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 "SELECT status, COUNT(*) AS total FROM sales_campaign_deliveries" +
                 campaign_clause + " GROUP BY status", campaign_params
             ).fetchall()
+            event_counts = connection.execute("""
+                SELECT COUNT(*) FILTER (WHERE delivered_at IS NOT NULL) AS delivered,
+                       COUNT(*) FILTER (WHERE opened_at IS NOT NULL) AS opened,
+                       COUNT(*) FILTER (WHERE clicked_at IS NOT NULL) AS clicked,
+                       COUNT(*) FILTER (WHERE bounced_at IS NOT NULL) AS bounced
+                FROM sales_campaign_deliveries
+            """).fetchone()
             rows = connection.execute("""
                 SELECT d.id, d.campaign_id, d.lead_id, d.status, d.attempts,
-                       d.provider_message_id, d.last_error, d.created_at, d.updated_at,
+                       d.provider_message_id, d.brevo_status, d.brevo_event_at,
+                       d.delivered_at, d.opened_at, d.clicked_at, d.bounced_at,
+                       d.last_error, d.created_at, d.updated_at,
                        l.name AS lead_name, l.email AS lead_email,
                        c.name AS campaign_name
                 FROM sales_campaign_deliveries d
@@ -1082,6 +1091,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         for row in counts:
             totals[row["status"]] = row["total"]
         return {"success": True, "totals": totals,
+                "provider_totals": dict(event_counts),
                 "deliveries": [dict(row) for row in rows]}
 
     @router.patch("/deliveries/{delivery_id}/review")
