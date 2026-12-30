@@ -739,6 +739,7 @@ class AdminNotificationCreate(BaseModel):
     title: str = Field(min_length=3, max_length=120)
     message: str = Field(min_length=3, max_length=4000)
     user_id: Optional[int] = Field(default=None, gt=0)
+    send_email: bool = False
 
 
 class SupportStatusUpdate(BaseModel):
@@ -1113,7 +1114,11 @@ app.include_router(build_sales_agent_router(get_connection, get_current_user, re
 # ============================================================
 
 @app.post("/api/admin/notifications")
-def admin_send_notification(data: AdminNotificationCreate, admin=Depends(require_admin)):
+def admin_send_notification(
+    data: AdminNotificationCreate,
+    background_tasks: BackgroundTasks,
+    admin=Depends(require_admin)
+):
     title = data.title.strip()
     message = data.message.strip()
     if not title or not message:
@@ -1122,14 +1127,16 @@ def admin_send_notification(data: AdminNotificationCreate, admin=Depends(require
     now = datetime.utcnow().isoformat()
     with get_connection() as connection:
         if data.user_id is None:
-            result = connection.execute(
+            recipients = connection.execute(
+                "SELECT id FROM users WHERE is_active = 1 ORDER BY id"
+            ).fetchall()
+            connection.execute(
                 """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
                    SELECT id, ?, ?, ?, ?
                    FROM users
                    WHERE is_active = 1""",
                 (admin["id"], title, message, now)
             )
-            sent_count = result.rowcount
         else:
             recipient = connection.execute(
                 "SELECT id FROM users WHERE id = ? AND is_active = 1",
@@ -1137,17 +1144,38 @@ def admin_send_notification(data: AdminNotificationCreate, admin=Depends(require
             ).fetchone()
             if not recipient:
                 raise HTTPException(status_code=404, detail="Utilizador não encontrado ou inactivo.")
+            recipients = [recipient]
             connection.execute(
                 """INSERT INTO user_notifications (user_id, admin_id, title, message, created_at)
                    VALUES (?, ?, ?, ?, ?)""",
                 (data.user_id, admin["id"], title, message, now)
             )
-            sent_count = 1
 
+    sent_count = len(recipients)
+    email_queued = 0
+    if data.send_email:
+        for recipient in recipients:
+            recipient_id = int(recipient["id"])
+            background_tasks.add_task(
+                send_user_email_notification,
+                recipient_id,
+                "account_updates",
+                title,
+                message,
+                f"admin-notification-{now}-{recipient_id}"
+            )
+            email_queued += 1
+
+    email_note = (
+        f" O envio por email foi colocado na fila para {email_queued} utilizador(es), "
+        "sujeito às preferências individuais."
+        if data.send_email else " O envio por email não foi seleccionado."
+    )
     return {
         "success": True,
         "sent_count": sent_count,
-        "message": f"Notificação enviada a {sent_count} utilizador(es)."
+        "email_queued": email_queued,
+        "message": f"Notificação publicada no sino de {sent_count} utilizador(es).{email_note}"
     }
 
 
