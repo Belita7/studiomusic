@@ -1976,7 +1976,8 @@ async function sendAdminNotification(event) {
             body: JSON.stringify({
                 title,
                 message,
-                user_id: recipient === "all" ? null : Number(recipient)
+                user_id: recipient === "all" ? null : Number(recipient),
+                send_email: Boolean($("adminNotificationEmail")?.checked)
             })
         });
         $("adminNotificationForm")?.reset();
