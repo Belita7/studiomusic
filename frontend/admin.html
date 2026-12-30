@@ -1099,6 +1099,11 @@
                         <label for="adminNotificationMessage">Mensagem</label>
                         <textarea id="adminNotificationMessage" rows="5" maxlength="4000"
                                   placeholder="Escreve a mensagem que os utilizadores irão receber..." required></textarea>
+                        <label class="notification-email-option" for="adminNotificationEmail">
+                            <input id="adminNotificationEmail" type="checkbox" checked>
+                            <span>Enviar também por email</span>
+                        </label>
+                        <small class="muted">O envio por email respeita as preferências de cada utilizador e utiliza o Brevo já configurado.</small>
                         <div class="notification-compose-actions">
                             <small id="adminNotificationFeedback">A mensagem aparecerá no sino de notificações do destinatário.</small>
                             <button class="btn btn-primary" type="submit" id="sendAdminNotification">Enviar notificação</button>
