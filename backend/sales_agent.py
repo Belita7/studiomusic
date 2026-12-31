@@ -888,7 +888,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
                 raise HTTPException(status_code=409, detail="Já existe um contacto com este email.")
             raise
-        legal_review = review_lead_legal_basis(lead_id, admin) if data.country.strip() else None
+        legal_review = review_lead_legal_basis(lead_id, admin) if data.country.strip() and data.consent_status != "opted_out" else None
         return {"success": True, "lead_id": lead_id, "legal_review": legal_review}
 
     @router.patch("/leads/{lead_id}")
