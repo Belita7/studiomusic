@@ -700,21 +700,50 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
         allowed_domains = known_official_domains.get(country.lower(), ())
         def official_host(host):
             host = (host or "").lower().split(":")[0].strip(".")
-            return bool(host) and (
-                any(host == domain or host.endswith("." + domain) for domain in allowed_domains)
-                or host.endswith(".gov") or ".gov." in host
-                or host.endswith(".gc.ca")
+            return bool(host) and any(
+                host == domain or host.endswith("." + domain) for domain in allowed_domains
             )
+        class _LegalPageText(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.parts = []
+                self.hidden = 0
+            def handle_starttag(self, tag, attrs):
+                if tag in ("script", "style", "noscript", "svg"):
+                    self.hidden += 1
+            def handle_endtag(self, tag):
+                if tag in ("script", "style", "noscript", "svg") and self.hidden:
+                    self.hidden -= 1
+            def handle_data(self, data):
+                if not self.hidden:
+                    value = data.strip()
+                    if value:
+                        self.parts.append(value)
         official_sources = []
         for item in raw_sources:
             host = urlparse(item.get("url", "")).hostname
-            if host and official_host(host):
+            if not host or not official_host(host):
+                continue
+            try:
+                page_request = urllib.request.Request(
+                    item["url"], headers={"User-Agent": "StudioMusic.AI-LegalResearch/1.0"}
+                )
+                with urllib.request.urlopen(page_request, timeout=12) as page_response:
+                    page_html = page_response.read(700000).decode("utf-8", "ignore")
+                page_parser = _LegalPageText()
+                page_parser.feed(page_html)
+                page_text = " ".join(page_parser.parts)[:9000]
+                if len(page_text) < 500:
+                    continue
                 official_sources.append({
                     "url": item["url"],
                     "title": (item.get("title") or "")[:300],
-                    "snippet": (item.get("snippet") or "")[:1000],
+                    "content": page_text,
                     "host": host
                 })
+            except Exception as exc:
+                logger.info("Fonte legal oficial inacessível %s (%s).", host, type(exc).__name__)
+
         status = "review_required"
         recipient_type = "unknown"
         legal_basis = ""
