@@ -110,11 +110,15 @@ class SalesAgentDeliveryGuardTests(unittest.TestCase):
         self.assertIn("UNIQUE (campaign_id, lead_id)", source)
         self.assertIn("'pending','sending','sent','failed','unknown','skipped'", source)
 
-    def test_send_query_excludes_unknown_opt_out_and_do_not_contact(self):
+    def test_send_query_allows_confirmed_consent_or_current_legal_b2b_review(self):
         source = (BACKEND / "sales_agent.py").read_text(encoding="utf-8")
-        self.assertIn('"consent_status=\'opted_in\'"', source)
+        self.assertIn("consent_status<>'opted_out'", source)
+        self.assertIn("legal_review_status='eligible'", source)
+        self.assertIn("legal_review_expires_at>NOW()", source)
         self.assertIn('"do_not_contact=FALSE"', source)
         self.assertIn('"status<>\'disqualified\'"', source)
+        self.assertIn("l.consent_status<>'opted_out'", source)
+        self.assertIn("l.legal_review_status='eligible'", source)
 
 
 class FakeCursor:
@@ -578,10 +582,10 @@ class SalesAgentCleanupFeatureTests(unittest.TestCase):
         route = source.split('    @router.delete("/events")', 1)[1].split("    return router", 1)[0]
         self.assertIn("Depends(admin_user)", route)
         self.assertIn("DELETE FROM sales_agent_events", route)
-        self.assertIn("event_type NOT LIKE '%consent%'", route)
-        self.assertIn("event_type NOT LIKE 'email_%'", route)
-        self.assertIn("event_type NOT LIKE 'delivery_%'", route)
-        self.assertIn("event_type NOT LIKE 'campaign_send_%'", route)
+        self.assertIn("event_type NOT LIKE '%%consent%%'", route)
+        self.assertIn("event_type NOT LIKE 'email_%%'", route)
+        self.assertIn("event_type NOT LIKE 'delivery_%%'", route)
+        self.assertIn("event_type NOT LIKE 'campaign_send_%%'", route)
 
     def test_cleanup_actions_are_visible_and_require_confirmation(self):
         html = (BACKEND.parent / "frontend" / "sales-agent.html").read_text(encoding="utf-8")
