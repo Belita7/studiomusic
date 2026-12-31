@@ -794,6 +794,17 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if status == "eligible":
                 status = "review_required"
                 reasoning += " A classificação do destinatário não permite activar a via B2B."
+        # Require independently visible company identity and a business-domain email match.
+        website_host = (urlparse(lead["website"] or "").hostname or "").lower().removeprefix("www.")
+        email_host = (str(lead["email"] or "").rsplit("@", 1)[-1]).lower()
+        if status == "eligible" and (
+            not (lead["company"] or "").strip()
+            or not website_host
+            or not email_host
+            or not (email_host == website_host or email_host.endswith("." + website_host))
+        ):
+            status = "review_required"
+            reasoning += " A identidade empresarial e a correspondência entre domínio do website e email não ficaram verificadas."
         with get_connection() as connection:
             connection.execute("""
                 INSERT INTO sales_legal_reviews
