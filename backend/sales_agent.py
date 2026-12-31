@@ -1,7 +1,7 @@
 """StudioMusic AI Sales Agent — CRM and campaign approval MVP.
 
 Brevo API is preferred when configured; SMTP remains an optional fallback.
-Only opted-in leads are eligible for delivery; do-not-contact always wins.
+Confirmed individual consent or a current, evidence-backed B2B legal review is required; opt-outs and do-not-contact always win.
 """
 import os
 import json
@@ -653,7 +653,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                        COUNT(*) FILTER (WHERE status='new') AS new_count,
                        COUNT(*) FILTER (WHERE status='interested') AS interested,
                        COUNT(*) FILTER (WHERE status='customer') AS customers,
-                       COUNT(*) FILTER (WHERE consent_status='opted_in' AND do_not_contact=FALSE) AS eligible
+                       COUNT(*) FILTER (WHERE do_not_contact=FALSE AND consent_status<>'opted_out' AND (EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=sales_leads.id AND c.status='confirmed') OR (legal_review_status='eligible' AND legal_recipient_type IN ('corporate_body','company','legal_entity','corporate_subscriber') AND legal_review_expires_at>NOW()))) AS eligible
                 FROM sales_leads
             """).fetchone()
             campaigns = connection.execute("""
