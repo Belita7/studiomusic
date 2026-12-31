@@ -888,7 +888,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
                 raise HTTPException(status_code=409, detail="Já existe um contacto com este email.")
             raise
-        return {"success": True, "lead_id": lead_id}
+        legal_review = review_lead_legal_basis(lead_id, admin) if data.country.strip() else None
+        return {"success": True, "lead_id": lead_id, "legal_review": legal_review}
 
     @router.patch("/leads/{lead_id}")
     def update_lead(lead_id: int, data: LeadUpdate, admin=Depends(admin_user)):
@@ -1108,7 +1109,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 tuple(params)
             ).fetchall()
             if not leads:
-                raise HTTPException(status_code=409, detail="Não existem contactos elegíveis com consentimento registado.")
+                raise HTTPException(status_code=409, detail="Não existem contactos com consentimento confirmado ou análise legal B2B válida.")
 
             reserved = []
             for lead_ref in leads:
