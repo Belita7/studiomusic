@@ -913,7 +913,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     (lead_id, "contact_enrichment_empty", "Pesquisa no website público sem contactos verificáveis.")
                 )
                 connection.commit()
-                return {"success": True, "found": 0, "message": "Não foram encontrados contactos verificáveis no website."}
+                legal_review = review_lead_legal_basis(lead_id, admin) if lead["email"] else None
+                return {"success": True, "found": 0, "legal_review": legal_review,
+                        "message": "Não foram encontrados novos contactos verificáveis no website."}
             assignments = []
             values = []
             existing_email = (lead["email"] or "").strip()
@@ -938,8 +940,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                  ". Fonte verificada: " + website)
             )
             connection.commit()
-        return {"success": True, "found": len(contacts), "contacts": contacts,
-                "message": "Dados públicos guardados. Isto não altera o consentimento nem envia mensagens."}
+        legal_review = review_lead_legal_basis(lead_id, admin) if (contacts.get("email") or lead["email"]) else None
+        return {"success": True, "found": len(contacts), "contacts": contacts, "legal_review": legal_review,
+                "message": "Dados públicos guardados; a análise legal foi iniciada quando existe email. Isto não envia mensagens."}
 
     @router.post("/leads/{lead_id}/consent-request")
     def create_consent_request(lead_id: int, admin=Depends(admin_user)):
