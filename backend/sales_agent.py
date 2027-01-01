@@ -274,6 +274,7 @@ def init_sales_agent_schema(get_connection):
             )
         """)
         connection.execute("CREATE INDEX IF NOT EXISTS idx_sales_legal_reviews_lead ON sales_legal_reviews(lead_id,reviewed_at DESC)")
+        _purge_expired_legal_reviews(connection)
 
 
         connection.execute("""
@@ -571,6 +572,24 @@ def _call_prospecting_ai(prompt):
         raise last_error
     raise RuntimeError("Nenhum provedor de IA disponível.")
 
+def _purge_expired_legal_reviews(connection):
+    """Remove legal research records after 48 hours and revoke stale B2B eligibility."""
+    connection.execute("""
+        UPDATE sales_leads
+        SET legal_review_status='not_reviewed', legal_basis='',
+            legal_reason='A revisão legal expirou após 48 horas e terá de ser refeita.',
+            legal_recipient_type='unknown', legal_reviewed_at=NULL,
+            legal_review_expires_at=NULL, legal_sources='[]'::jsonb, updated_at=NOW()
+        WHERE legal_reviewed_at IS NOT NULL
+          AND legal_reviewed_at < NOW() - INTERVAL '48 hours'
+    """)
+    deleted = connection.execute("""
+        DELETE FROM sales_legal_reviews
+        WHERE reviewed_at < NOW() - INTERVAL '48 hours'
+    """).rowcount
+    return deleted
+
+
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
 
@@ -662,6 +681,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.get("/overview")
     def overview(admin=Depends(admin_user)):
+        with get_connection() as connection:
+            _purge_expired_legal_reviews(connection)
+            connection.commit()
         with get_connection() as connection:
             leads = connection.execute("""
                 SELECT COUNT(*) AS total,
@@ -809,7 +831,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 reasoning = "A pesquisa ou interpretação automática falhou; é necessária revisão."
         now = datetime.now(timezone.utc)
         from datetime import timedelta
-        expires = now + timedelta(days=30)
+        expires = now + timedelta(hours=48)
         if recipient_type not in ("corporate_body", "company", "legal_entity", "corporate_subscriber"):
             if status == "eligible":
                 status = "review_required"
@@ -857,6 +879,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             raise HTTPException(status_code=400, detail="Filtro legal inválido.")
         limit = max(1,min(limit,300))
         with get_connection() as connection:
+            _purge_expired_legal_reviews(connection)
+            connection.commit()
             rows = connection.execute("""
                 SELECT id,name,email,company,country,legal_review_status,legal_basis,legal_reason,
                        legal_recipient_type,legal_reviewed_at,legal_review_expires_at,legal_sources
@@ -1163,6 +1187,9 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.post("/campaigns/{campaign_id}/send")
     def send_campaign(campaign_id: int, admin=Depends(admin_user)):
+        with get_connection() as connection:
+            _purge_expired_legal_reviews(connection)
+            connection.commit()
         provider = "brevo" if _brevo_configured() else ("smtp" if _smtp_configured() else None)
         if not provider:
             raise HTTPException(status_code=503, detail="Configure BREVO_API_KEY e BREVO_FROM_EMAIL, ou SMTP_HOST e SMTP_FROM.")
