@@ -127,6 +127,7 @@ def init_sales_agent_schema(get_connection):
         """)
         # AI-discovered opportunities may be approved before a public email is known.
         connection.execute("ALTER TABLE sales_leads ALTER COLUMN email DROP NOT NULL")
+        connection.execute("ALTER TABLE sales_leads ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ")
         for column, sql_type in (
             ("phone", "TEXT NOT NULL DEFAULT ''"),
             ("whatsapp", "TEXT NOT NULL DEFAULT ''"),
@@ -182,6 +183,7 @@ def init_sales_agent_schema(get_connection):
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        connection.execute("ALTER TABLE sales_campaigns ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS sales_agent_events (
                 id BIGSERIAL PRIMARY KEY,
@@ -866,7 +868,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     WHERE c.lead_id=l.id AND c.status='confirmed'
                     ORDER BY confirmed_at DESC LIMIT 1
                 ) evidence ON TRUE
-                WHERE (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
+                WHERE l.archived_at IS NULL
+                  AND (?='' OR LOWER(name || ' ' || COALESCE(email,'') || ' ' || company || ' ' || country) LIKE '%%' || LOWER(?) || '%%')
                   AND (?='all' OR status=?)
                 ORDER BY created_at DESC LIMIT ?
             """, (q.strip(), q.strip(), status, status, limit)).fetchall()
@@ -929,18 +932,30 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.delete("/leads/{lead_id}")
     def delete_lead(lead_id: int, admin=Depends(admin_user)):
-        """Delete a CRM contact only when no consent or delivery audit depends on it."""
+        """Remove personal/contact data while retaining linked consent and delivery audit."""
         with get_connection() as connection:
             lead = connection.execute("SELECT id FROM sales_leads WHERE id=? FOR UPDATE", (lead_id,)).fetchone()
             if not lead:
                 raise HTTPException(status_code=404, detail="Contacto não encontrado.")
-            consent = connection.execute("SELECT COUNT(*) AS total FROM sales_email_consents WHERE lead_id=?", (lead_id,)).fetchone()
-            deliveries = connection.execute("SELECT COUNT(*) AS total FROM sales_campaign_deliveries WHERE lead_id=?", (lead_id,)).fetchone()
-            if int(consent["total"] or 0) or int(deliveries["total"] or 0):
-                raise HTTPException(status_code=409, detail="Este contacto tem histórico de consentimento ou entregas. Foi preservado para proteger a auditoria.")
-            connection.execute("DELETE FROM sales_leads WHERE id=?", (lead_id,))
+            connection.execute("""
+                UPDATE sales_leads SET
+                    name='Contacto removido', email=NULL, company='', country='',
+                    phone='', whatsapp='', instagram_url='', facebook_url='',
+                    linkedin_url='', contact_page_url='', contact_source_url='',
+                    website='', notes='', source='removed_by_admin',
+                    consent_status='opted_out', do_not_contact=TRUE,
+                    legal_basis='', legal_reason='', legal_country='',
+                    legal_recipient_type='', legal_sources='[]'::jsonb,
+                    legal_review_status='blocked', legal_reviewed_at=NOW(),
+                    legal_review_expires_at=NULL, archived_at=NOW(), updated_at=NOW()
+                WHERE id=?
+            """, (lead_id,))
+            connection.execute("""
+                INSERT INTO sales_agent_events (lead_id,event_type,details)
+                VALUES (?,'lead_archived','Dados pessoais e de contacto removidos pelo administrador; histórico de consentimento e entregas preservado.')
+            """, (lead_id,))
             connection.commit()
-        return {"success": True, "message": "Contacto eliminado. O histórico operacional não associado a consentimentos ou entregas foi preservado."}
+        return {"success": True, "message": "Contacto retirado da lista e dados pessoais/de contacto removidos. O histórico de consentimento e entregas foi preservado."}
 
     @router.post("/leads/{lead_id}/enrich")
     def enrich_lead_contacts(lead_id: int, admin=Depends(admin_user)):
@@ -1062,7 +1077,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
     @router.get("/campaigns")
     def list_campaigns(admin=Depends(admin_user)):
         with get_connection() as connection:
-            rows = connection.execute("SELECT * FROM sales_campaigns ORDER BY created_at DESC").fetchall()
+            rows = connection.execute("SELECT * FROM sales_campaigns WHERE archived_at IS NULL ORDER BY created_at DESC").fetchall()
         return {"success": True, "campaigns": [dict(row) for row in rows]}
 
     @router.post("/campaigns")
@@ -1085,17 +1100,22 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
 
     @router.delete("/campaigns/{campaign_id}")
     def delete_campaign(campaign_id: int, admin=Depends(admin_user)):
-        """Delete campaigns without delivery records; preserve delivery audit."""
+        """Archive a campaign and retain all linked delivery audit."""
         with get_connection() as connection:
             campaign = connection.execute("SELECT id FROM sales_campaigns WHERE id=? FOR UPDATE", (campaign_id,)).fetchone()
             if not campaign:
                 raise HTTPException(status_code=404, detail="Campanha não encontrada.")
-            deliveries = connection.execute("SELECT COUNT(*) AS total FROM sales_campaign_deliveries WHERE campaign_id=?", (campaign_id,)).fetchone()
-            if int(deliveries["total"] or 0):
-                raise HTTPException(status_code=409, detail="Esta campanha tem registos de entrega. Foi preservada para proteger a auditoria.")
-            connection.execute("DELETE FROM sales_campaigns WHERE id=?", (campaign_id,))
+            connection.execute("""
+                UPDATE sales_campaigns SET archived_at=NOW(), status='paused',
+                    updated_at=NOW()
+                WHERE id=? AND archived_at IS NULL
+            """, (campaign_id,))
+            connection.execute("""
+                INSERT INTO sales_agent_events (campaign_id,event_type,details)
+                VALUES (?,'campaign_archived','Campanha arquivada pelo administrador; histórico de entregas preservado.')
+            """, (campaign_id,))
             connection.commit()
-        return {"success": True, "message": "Campanha eliminada."}
+        return {"success": True, "message": "Campanha retirada da lista activa. O histórico de entregas foi preservado."}
 
     @router.post("/campaigns/{campaign_id}/approve")
     def approve_campaign(campaign_id: int, admin=Depends(admin_user)):
@@ -1133,6 +1153,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             ).fetchone()
             if not campaign:
                 raise HTTPException(status_code=404, detail="Campanha não encontrada.")
+            if campaign["archived_at"] is not None:
+                raise HTTPException(status_code=410, detail="Esta campanha foi arquivada e não pode ser enviada.")
             if campaign["status"] != "approved":
                 raise HTTPException(status_code=409, detail="A campanha precisa de aprovação e não pode estar em envio ou concluída.")
 
