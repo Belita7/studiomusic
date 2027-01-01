@@ -31,7 +31,7 @@ def _brevo_configured():
 
 def _valid_email_format(value):
     value = str(value or '').strip().lower()
-    if len(value) > 254 or not re.fullmatch(r\"[^\\s@]+@[^\\s@]+\\.[^\\s@]+\", value):
+    if len(value) > 254 or not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
         return False
     domain = value.rsplit('@', 1)[-1]
     return not (domain in {'example.com','example.org','example.net','invalid','localhost','test.invalid'})
