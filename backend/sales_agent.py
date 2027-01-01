@@ -13,6 +13,7 @@ import time
 import unicodedata
 import secrets
 import hashlib
+import re
 from urllib.parse import urlparse, quote_plus, parse_qs
 from html.parser import HTMLParser
 from email.message import EmailMessage
@@ -27,6 +28,13 @@ logger = logging.getLogger(__name__)
 
 def _brevo_configured():
     return bool(os.getenv('BREVO_API_KEY') and os.getenv('BREVO_FROM_EMAIL'))
+
+def _valid_email_format(value):
+    value = str(value or '').strip().lower()
+    if len(value) > 254 or not re.fullmatch(r\"[^\\s@]+@[^\\s@]+\\.[^\\s@]+\", value):
+        return False
+    domain = value.rsplit('@', 1)[-1]
+    return not (domain in {'example.com','example.org','example.net','invalid','localhost','test.invalid'})
 
 def _smtp_configured():
     return bool(os.getenv('SMTP_HOST') and os.getenv('SMTP_FROM'))
@@ -128,6 +136,9 @@ def init_sales_agent_schema(get_connection):
         # AI-discovered opportunities may be approved before a public email is known.
         connection.execute("ALTER TABLE sales_leads ALTER COLUMN email DROP NOT NULL")
         connection.execute("ALTER TABLE sales_leads ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ")
+        connection.execute("ALTER TABLE sales_leads ADD COLUMN IF NOT EXISTS email_status TEXT NOT NULL DEFAULT 'unverified'")
+        connection.execute("UPDATE sales_leads SET email_status='missing' WHERE email IS NULL OR BTRIM(email)=''")
+        connection.execute("UPDATE sales_leads SET email_status='invalid' WHERE email IS NOT NULL AND BTRIM(email)<>'' AND (email !~* '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$' OR LOWER(SPLIT_PART(email,'@',2)) IN ('example.com','example.org','example.net','invalid','localhost','test.invalid')) AND email_status<>'bounced'")
         for column, sql_type in (
             ("phone", "TEXT NOT NULL DEFAULT ''"),
             ("whatsapp", "TEXT NOT NULL DEFAULT ''"),
@@ -637,6 +648,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     updated_at=NOW()
                 WHERE id=?
             """, (normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,normalized_event,event_at,delivery['id']))
+            if normalized_event in ('hard_bounce','invalid_email'):
+                connection.execute("UPDATE sales_leads SET email_status='bounced',legal_review_status='not_reviewed',legal_basis='',legal_reason='O fornecedor de email confirmou endereço inválido ou rejeitado permanentemente.',legal_review_expires_at=NULL,updated_at=NOW() WHERE id=?", (delivery['lead_id'],))
             details = f"Brevo: {normalized_event}; mensagem {normalized_message_id}."
             if payload.get('reason'):
                 details += " Motivo: " + str(payload.get('reason'))[:300]
@@ -679,6 +692,11 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             ).fetchone()
         if not lead:
             raise HTTPException(status_code=404, detail="Contacto não encontrado.")
+        if not _valid_email_format(lead["email"]):
+            with get_connection() as connection:
+                connection.execute("UPDATE sales_leads SET email_status=CASE WHEN email IS NULL OR BTRIM(email)='' THEN 'missing' ELSE 'invalid' END, legal_review_status='not_reviewed', legal_basis='', legal_reason='Sem endereço de email válido para avaliar marketing por email.', legal_sources='[]'::jsonb, legal_review_expires_at=NULL, updated_at=NOW() WHERE id=?", (lead_id,))
+                connection.commit()
+            raise HTTPException(status_code=422, detail="Este contacto não tem um endereço de email válido. A avaliação legal por email não será criada.")
         if lead["do_not_contact"] or lead["consent_status"] == "opted_out":
             raise HTTPException(status_code=409, detail="Este contacto está numa lista de não contactar; a análise legal não pode reactivar a elegibilidade.")
         country = (lead["country"] or "").strip()
@@ -843,7 +861,10 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                 SELECT id,name,email,company,country,legal_review_status,legal_basis,legal_reason,
                        legal_recipient_type,legal_reviewed_at,legal_review_expires_at,legal_sources
                 FROM sales_leads
-                WHERE (?='all' OR legal_review_status=?)
+                WHERE archived_at IS NULL
+                  AND email IS NOT NULL AND BTRIM(email)<>''
+                  AND email_status NOT IN ('missing','invalid','bounced')
+                  AND (?='all' OR legal_review_status=?)
                 ORDER BY legal_reviewed_at DESC NULLS LAST,id DESC LIMIT ?
             """,(status,status,limit)).fetchall()
         return {"success": True, "reviews": [dict(row) for row in rows]}
@@ -999,6 +1020,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                     # Never overwrite a value already captured in the CRM.
                     assignments.append(f"{key}=CASE WHEN COALESCE({key},'')='' THEN ? ELSE {key} END")
                     values.append(value)
+            if contacts.get("email"):
+                assignments.append("email_status='unverified'")
             assignments.extend(["contact_source_url=?", "contact_checked_at=NOW()", "updated_at=NOW()"])
             values.extend([website, lead_id])
             connection.execute(
@@ -1011,7 +1034,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                  ". Fonte verificada: " + website)
             )
             connection.commit()
-        legal_review = review_lead_legal_basis(lead_id, admin) if (contacts.get("email") or lead["email"]) else None
+        usable_email = contacts.get("email") or (lead["email"] if _valid_email_format(lead["email"]) else None)
+        legal_review = review_lead_legal_basis(lead_id, admin) if usable_email and _valid_email_format(usable_email) else None
         return {"success": True, "found": len(contacts), "contacts": contacts, "legal_review": legal_review,
                 "message": "Dados públicos guardados; a análise legal foi iniciada quando existe email. Isto não envia mensagens."}
 
@@ -1158,7 +1182,7 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
             if campaign["status"] != "approved":
                 raise HTTPException(status_code=409, detail="A campanha precisa de aprovação e não pode estar em envio ou concluída.")
 
-            conditions = ["(consent_status<>'opted_out' AND (EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=sales_leads.id AND c.status='confirmed') OR (legal_review_status='eligible' AND legal_recipient_type IN ('corporate_body','company','legal_entity','corporate_subscriber') AND legal_review_expires_at>NOW())))", "do_not_contact=FALSE", "status<>'disqualified'", "email IS NOT NULL", "BTRIM(email)<>''"]
+            conditions = ["(consent_status<>'opted_out' AND (EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=sales_leads.id AND c.status='confirmed') OR (legal_review_status='eligible' AND legal_recipient_type IN ('corporate_body','company','legal_entity','corporate_subscriber') AND legal_review_expires_at>NOW())))", "do_not_contact=FALSE", "status<>'disqualified'", "email IS NOT NULL", "BTRIM(email)<>''", "email_status NOT IN ('invalid','bounced','missing')", "email ~* '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$'"]
             params = []
             if campaign["market"] != "both":
                 conditions.append("market=?")
@@ -1217,6 +1241,8 @@ def build_sales_agent_router(get_connection, get_current_user, require_admin):
                         WHERE d.campaign_id=? AND d.lead_id=? AND d.status='pending'
                           AND l.consent_status<>'opted_out' AND l.do_not_contact=FALSE
                           AND l.email IS NOT NULL AND BTRIM(l.email)<>''
+                          AND l.email_status NOT IN ('invalid','bounced','missing')
+                          AND l.email ~* '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$'
                           AND (EXISTS (SELECT 1 FROM sales_email_consents c WHERE c.lead_id=l.id AND c.status='confirmed')
                                OR (l.legal_review_status='eligible'
                                    AND l.legal_recipient_type IN ('corporate_body','company','legal_entity','corporate_subscriber')
