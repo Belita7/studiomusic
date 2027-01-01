@@ -257,7 +257,7 @@ from database import (
     get_user_community_views
 )
 
-from sales_agent import init_sales_agent_schema, build_sales_agent_router
+from sales_agent import init_sales_agent_schema, build_sales_agent_router, purge_expired_legal_reviews
 from paddle_webhooks import PaddleWebhookError, parse_paddle_event, verify_paddle_signature
 from paddle_fx import ensure_paddle_fx_schema
 # ============================================================
@@ -8042,8 +8042,10 @@ app.mount(
 # ============================================================
 NOTIFICATION_RETENTION_DAYS = 30
 NOTIFICATION_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
+LEGAL_REVIEW_CLEANUP_INTERVAL_SECONDS = 5 * 60
 _notification_cleanup_task = None
 _paddle_webhook_recovery_task = None
+_legal_review_cleanup_task = None
 
 
 def cleanup_old_notifications():
@@ -8067,6 +8069,18 @@ async def notification_cleanup_loop():
         except Exception:
             logger.exception("Falha na limpeza automática de notificações antigas.")
         await asyncio.sleep(NOTIFICATION_CLEANUP_INTERVAL_SECONDS)
+
+
+async def legal_review_cleanup_loop():
+    """Purge expired B2B legal research every five minutes, independently of API traffic."""
+    while True:
+        try:
+            deleted = await asyncio.to_thread(purge_expired_legal_reviews, get_connection)
+            if deleted:
+                logger.info("Revisões legais expiradas removidas: %s", deleted)
+        except Exception:
+            logger.exception("Falha na limpeza periódica das revisões legais.")
+        await asyncio.sleep(LEGAL_REVIEW_CLEANUP_INTERVAL_SECONDS)
 
 
 async def paddle_webhook_recovery_loop():
@@ -8120,7 +8134,7 @@ async def paddle_webhook_recovery_loop():
 # ============================================================
 @app.on_event("startup")
 async def startup_event():
-    global _notification_cleanup_task, _paddle_webhook_recovery_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task, _legal_review_cleanup_task
 
     init_database()
     init_sales_agent_schema(get_connection)
@@ -8162,6 +8176,7 @@ async def startup_event():
     cleanup_old_notifications()
     _notification_cleanup_task = asyncio.create_task(notification_cleanup_loop())
     _paddle_webhook_recovery_task = asyncio.create_task(paddle_webhook_recovery_loop())
+    _legal_review_cleanup_task = asyncio.create_task(legal_review_cleanup_loop())
 
     print()
     print("=" * 60)
@@ -8184,7 +8199,14 @@ async def startup_event():
 
 @app.on_event("shutdown")
 async def shutdown_notification_cleanup():
-    global _notification_cleanup_task, _paddle_webhook_recovery_task
+    global _notification_cleanup_task, _paddle_webhook_recovery_task, _legal_review_cleanup_task
+    if _legal_review_cleanup_task is not None:
+        _legal_review_cleanup_task.cancel()
+        try:
+            await _legal_review_cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _legal_review_cleanup_task = None
     if _notification_cleanup_task is not None:
         _notification_cleanup_task.cancel()
         try:
