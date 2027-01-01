@@ -590,6 +590,16 @@ def _purge_expired_legal_reviews(connection):
     return deleted
 
 
+def purge_expired_legal_reviews(get_connection):
+    """Run the 48-hour legal-review retention cleanup in a managed DB connection."""
+    with get_connection() as connection:
+        deleted = _purge_expired_legal_reviews(connection)
+        connection.commit()
+    if deleted:
+        logger.info("Limpeza periódica: %s revisões legais expiradas removidas.", deleted)
+    return deleted
+
+
 def build_sales_agent_router(get_connection, get_current_user, require_admin):
     router = APIRouter(prefix="/api/admin/sales-agent", tags=["Sales Agent"])
 
